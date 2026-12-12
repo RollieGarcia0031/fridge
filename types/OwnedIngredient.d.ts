@@ -4,9 +4,11 @@ interface OwnedIngredient {
    */
   id: string;
   /**
-   * The quantity of the owned ingredient
+   * The quantity of the owned ingredient.
+   * Stored as text in the DB / API response; coerced to number | null
+   * by getOwnedIngredients() before use.
    */
-  quantity: number;
+  quantity: number | null;
   /**
    * The expiry date of the owned ingredient (ISO date string or null)
    */

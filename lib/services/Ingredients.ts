@@ -41,8 +41,22 @@ export async function getOwnedIngredients(forceRefresh = false): Promise<OwnedIn
   });
 
   const data = await res.json();
-  ownedIngredientsCache = data.recipes;
-  return data.recipes;
+  const mapped: OwnedIngredient[] = data.recipes.map((r: unknown) => ({
+    ...(r as Record<string, unknown>),
+    quantity:
+      r == null || typeof r !== "object"
+        ? null
+        : (r as Record<string, unknown>).quantity == null ||
+          (r as Record<string, unknown>).quantity === ""
+        ? null
+        : Number((r as Record<string, unknown>).quantity),
+    expires_at:
+      r == null || typeof r !== "object"
+        ? null
+        : (r as Record<string, unknown>).expires_at ?? null,
+  }));
+  ownedIngredientsCache = mapped;
+  return mapped;
 }
 
 /**
