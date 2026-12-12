@@ -1,8 +1,12 @@
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { MealPlanEntry } from "@/types/MealPlan";
 
-// Module-level cache keyed by week_start_date (ISO Monday string)
+// Module-level cache keyed by userId + week_start_date to prevent cross-user leaks
 const mealPlanCache = new Map<string, MealPlanEntry[]>();
+
+function cacheKey(userId: string, weekStart: string): string {
+  return `${userId}:${weekStart}`;
+}
 
 /**
  * Clears the locally cached meal plans.
@@ -21,11 +25,15 @@ export async function getMealPlan(
   weekStart: string,
   forceRefresh = false
 ): Promise<MealPlanEntry[]> {
-  if (!forceRefresh && mealPlanCache.has(weekStart)) {
-    return mealPlanCache.get(weekStart)!;
-  }
-
   const refreshToken = await getSupabaseClient().auth.getSession();
+  const userId = refreshToken.data.session?.user?.id;
+  
+  if (!userId) throw new Error("No authenticated user");
+
+  const key = cacheKey(userId, weekStart);
+  if (!forceRefresh && mealPlanCache.has(key)) {
+    return mealPlanCache.get(key)!;
+  }
 
   const res = await fetch(`/api/meal-plans?week_start=${weekStart}`, {
     method: "GET",
@@ -37,7 +45,7 @@ export async function getMealPlan(
   if (!res.ok) throw new Error("Failed to fetch meal plan");
 
   const data = await res.json();
-  mealPlanCache.set(weekStart, data.entries);
+  mealPlanCache.set(key, data.entries);
   return data.entries;
 }
 
@@ -59,8 +67,9 @@ export async function upsertMealPlanEntry(entry: Omit<MealPlanEntry, "id" | "cre
 
   if (!res.ok) throw new Error("Failed to save meal plan entry");
 
-  // Invalidate cache for this week
-  mealPlanCache.delete(entry.week_start_date);
+  // Invalidate cache for this user + week
+  const userId = refreshToken.data.session.user.id;
+  mealPlanCache.delete(cacheKey(userId, entry.week_start_date));
 
   return (await res.json()).entry;
 }
@@ -86,9 +95,13 @@ export async function updateMealPlanEntry(
 
   if (!res.ok) throw new Error("Failed to update meal plan entry");
 
-  // We don't know the week from the response, so clear all cache
-  // (could be optimized by fetching the updated entry first)
-  mealPlanCache.clear();
+  // We don't know the week from the response, so clear all cache for this user
+  const userId = refreshToken.data.session.user.id;
+  for (const key of mealPlanCache.keys()) {
+    if (key.startsWith(`${userId}:`)) {
+      mealPlanCache.delete(key);
+    }
+  }
 
   return (await res.json()).entry;
 }
@@ -111,5 +124,11 @@ export async function deleteMealPlanEntry(id: string): Promise<void> {
 
   if (!res.ok) throw new Error("Failed to delete meal plan entry");
 
-  mealPlanCache.clear();
+  // Clear cache for this user
+  const userId = refreshToken.data.session.user.id;
+  for (const key of mealPlanCache.keys()) {
+    if (key.startsWith(`${userId}:`)) {
+      mealPlanCache.delete(key);
+    }
+  }
 }

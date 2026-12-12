@@ -28,11 +28,16 @@ const MEAL_TYPE_LABELS: Record<string, string> = {
 };
 
 export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClose }: MealPlanEntryDialogProps) {
-  const { generateRecipeNow } = useDashboardContext()!;
+  const { 
+    generateRecipeNow, 
+    addMealPlanEntry, 
+    updateMealPlanEntry, 
+    deleteMealPlanEntry,
+    currentWeekStart 
+  } = useDashboardContext()!;
 
   const [savedRecipes, setSavedRecipes] = useState<SavedRecipe[]>([]);
   const [isLoadingRecipes, setIsLoadingRecipes] = useState(false);
-  const [isGenerating, setIsGenerating] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(entry?.recipe_id ?? null);
   const [servings, setServings] = useState(entry?.servings ?? 1);
@@ -55,30 +60,52 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
   }, []);
 
   const handleSave = async () => {
-    if (!selectedRecipeId) {
+    // For new entries, a recipe must be selected
+    // For existing entries, user can just update servings/notes without changing recipe
+    const isNewEntry = !entry;
+    const isChangingRecipe = selectedRecipeId !== (entry?.recipe_id ?? null);
+    
+    if (isNewEntry && !selectedRecipeId) {
       toast.error("Please select a recipe");
-      return;
-    }
-
-    const recipe = selectedRecipeId === "generate" 
-      ? await generateRecipeNow()
-      : savedRecipes.find(r => r.id === selectedRecipeId);
-
-    if (!recipe) {
-      toast.error(selectedRecipeId === "generate" ? "Failed to generate recipe" : "Recipe not found");
       return;
     }
 
     try {
       setIsSaving(true);
 
-      const weekStart = entry?.week_start_date ?? "";
+      const weekStart = entry?.week_start_date ?? currentWeekStart;
       
-      // For saved recipes, get the ID from the saved recipe object
-      const recipeId = selectedRecipeId === "generate" 
-        ? null 
-        : (savedRecipes.find(r => r.id === selectedRecipeId)?.id ?? null);
+      let recipeId: string | null = null;
+      let recipe: Recipe | null = null;
       
+      if (selectedRecipeId === "generate") {
+        // Generate new recipe
+        recipe = await generateRecipeNow();
+        if (!recipe) {
+          toast.error("Failed to generate recipe");
+          return;
+        }
+        recipeId = null;
+      } else if (selectedRecipeId) {
+        // Use selected saved recipe
+        const found = savedRecipes.find(r => r.id === selectedRecipeId);
+        if (!found) {
+          toast.error("Recipe not found");
+          return;
+        }
+        recipe = found;
+        recipeId = found.id;
+      } else if (entry) {
+        // Editing existing entry without changing recipe - preserve existing recipe_json
+        recipeId = entry.recipe_id;
+        recipe = entry.recipe_json;
+      }
+
+      if (!recipe) {
+        toast.error("Recipe data missing");
+        return;
+      }
+
       const entryData = {
         week_start_date: weekStart,
         day_of_week: dayOfWeek,
@@ -91,17 +118,19 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
       };
 
       if (entry) {
-        // Update existing - use the ID from the entry
-        // Note: upsertMealPlanEntry handles upsert based on unique key
-        // We need to include the existing ID to update properly
-        // For now, we'll delete and re-add, or the API upserts on unique constraint
+        // Update existing entry
+        // If recipe changed, use addMealPlanEntry (upsert), else use updateMealPlanEntry
+        if (isChangingRecipe) {
+          await addMealPlanEntry(entryData);
+        } else {
+          await updateMealPlanEntry(entry.id, { servings, notes: notes || null });
+        }
+        toast.success("Meal plan updated");
+      } else {
+        // New entry
+        await addMealPlanEntry(entryData);
+        toast.success("Meal added to plan");
       }
-
-      // Import dynamically to avoid circular dependency
-      const { upsertMealPlanEntry } = await import("@/lib/services/MealPlan");
-      await upsertMealPlanEntry(entryData);
-
-      toast.success(entry ? "Meal plan updated" : "Meal added to plan");
       onClose();
     } catch (error) {
       console.error(error);
@@ -114,46 +143,12 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
   const handleDelete = async () => {
     if (!entry) return;
     try {
-      const { deleteMealPlanEntry } = await import("@/lib/services/MealPlan");
       await deleteMealPlanEntry(entry.id);
       toast.success("Meal removed from plan");
       onClose();
     } catch (error) {
       console.error(error);
       toast.error("Failed to delete meal plan entry");
-    }
-  };
-
-  const handleGenerateAndSave = async () => {
-    try {
-      setIsGenerating(true);
-      const recipe = await generateRecipeNow();
-      if (!recipe) {
-        toast.error("Failed to generate recipe");
-        return;
-      }
-
-      const entryData = {
-        week_start_date: entry?.week_start_date ?? "",
-        day_of_week: dayOfWeek,
-        meal_type: mealType,
-        recipe_id: null,
-        recipe_name: recipe.recipe_name,
-        recipe_json: recipe,
-        servings,
-        notes: notes || null,
-      };
-
-      const { upsertMealPlanEntry } = await import("@/lib/services/MealPlan");
-      await upsertMealPlanEntry(entryData);
-
-      toast.success("Generated recipe added to meal plan");
-      onClose();
-    } catch (error) {
-      console.error(error);
-      toast.error("Failed to generate and save recipe");
-    } finally {
-      setIsGenerating(false);
     }
   };
 
@@ -195,8 +190,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
               {/* Generate New Option */}
               <button
                 type="button"
-                onClick={handleGenerateAndSave}
-                disabled={isGenerating}
+                onClick={() => setSelectedRecipeId("generate")}
                 className="w-full flex items-center gap-3 p-3 bg-primary/10 border border-primary/30 rounded-lg hover:bg-primary/20 transition-colors text-left"
               >
                 <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center text-primary shrink-0">
@@ -206,7 +200,6 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
                   <span className="font-medium text-text">Generate new recipe with AI</span>
                   <span className="text-xs text-text-muted block">Creates a new dish based on your fridge & filters</span>
                 </div>
-                {isGenerating && <Oval visible height="16" width="16" color="var(--primary)" />}
               </button>
 
               {/* Saved Recipes */}
@@ -301,7 +294,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
           </button>
           <button
             onClick={handleSave}
-            disabled={isSaving || !selectedRecipeId}
+            disabled={isSaving || (!entry && !selectedRecipeId)}
             className="btn btn-primary flex-1 h-10"
           >
             {isSaving ? (

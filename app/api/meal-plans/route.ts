@@ -1,19 +1,55 @@
 import { NextResponse } from "next/server";
 import { createSupabaseServerClient as supabase } from "@/lib/supabase/server";
+import { z } from "zod";
 
 const VALID_MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
-type MealType = (typeof VALID_MEAL_TYPES)[number];
 
-function isValidMealType(v: unknown): v is MealType {
-  return typeof v === "string" && VALID_MEAL_TYPES.includes(v as MealType);
-}
+// Zod schemas
+const getQuerySchema = z.object({
+  week_start: z.string().date().refine(
+    (d) => new Date(d).getDay() === 1, // must be Monday
+    { message: "week_start must be a Monday (YYYY-MM-DD)" }
+  ),
+});
 
-function isValidDayOfWeek(v: unknown): v is number {
-  return typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 6;
-}
+const postBodySchema = z.object({
+  week_start_date: z.string().date().refine(
+    (d) => new Date(d).getDay() === 1,
+    { message: "week_start_date must be a Monday (YYYY-MM-DD)" }
+  ),
+  day_of_week: z.number().int().min(0).max(6),
+  meal_type: z.enum(VALID_MEAL_TYPES),
+  recipe_id: z.string().uuid().nullable().optional(),
+  recipe_name: z.string().min(1).max(255),
+  recipe_json: z.record(z.string(), z.unknown()).refine(
+    (obj) => !Array.isArray(obj) && Object.keys(obj).length > 0,
+    { message: "recipe_json must be a non-empty object" }
+  ),
+  servings: z.number().int().positive().default(1),
+  notes: z.string().max(2000).nullable().optional(),
+});
 
-function isValidWeekStart(v: unknown): v is string {
-  return typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const patchBodySchema = z.object({
+  id: z.string().uuid(),
+  servings: z.number().int().positive().optional(),
+  notes: z.string().max(2000).nullable().optional(),
+}).refine((data) => data.servings !== undefined || data.notes !== undefined, {
+  message: "servings or notes must be provided",
+});
+
+const deleteBodySchema = z.object({
+  id: z.string().uuid(),
+});
+
+function validateRequest<T>(schema: z.ZodSchema<T>, body: unknown): T {
+  const result = schema.safeParse(body);
+  if (!result.success) {
+    throw new NextResponse(
+      JSON.stringify({ error: "Invalid request", issues: result.error.flatten() }),
+      { status: 400 }
+    );
+  }
+  return result.data;
 }
 
 /**
@@ -35,13 +71,14 @@ export async function GET(req: Request) {
       return new NextResponse("user not found", { status: 401 });
 
     const url = new URL(req.url);
-    const weekStart = url.searchParams.get("week_start");
-
-    if (!weekStart || !isValidWeekStart(weekStart)) {
-      return NextResponse.json(
-        { error: "week_start query param (YYYY-MM-DD) is required" },
-        { status: 400 }
-      );
+    const query = Object.fromEntries(url.searchParams.entries());
+    
+    let weekStart: string;
+    try {
+      weekStart = validateRequest(getQuerySchema, query).week_start;
+    } catch (e) {
+      if (e instanceof NextResponse) throw e;
+      throw new NextResponse(JSON.stringify({ error: "Invalid week_start" }), { status: 400 });
     }
 
     const { data, error: queryError } = await (await supabase())
@@ -50,15 +87,13 @@ export async function GET(req: Request) {
       .eq("user_id", user.id)
       .eq("week_start_date", weekStart)
       .order("day_of_week", { ascending: true })
-      .order(
-        "meal_type",
-        { ascending: true }
-      );
+      .order("meal_type", { ascending: true });
 
     if (queryError) throw queryError;
 
     return NextResponse.json({ entries: data }, { status: 200 });
   } catch (e) {
+    if (e instanceof NextResponse) throw e;
     console.error(e);
     return new NextResponse("Unknown error occurred", { status: 500 });
   }
@@ -81,63 +116,24 @@ export async function POST(req: Request) {
     } = await (await supabase()).auth.getUser(token);
     if (error || !user?.id) return new NextResponse(null, { status: 401 });
 
-    const body = await req.json();
-    const {
-      week_start_date,
-      day_of_week,
-      meal_type,
-      recipe_id,
-      recipe_name,
-      recipe_json,
-      servings = 1,
-      notes,
-    } = body;
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON body" },
+        { status: 400 }
+      );
+    }
 
-    // Validation
-    if (!isValidWeekStart(week_start_date)) {
-      return NextResponse.json(
-        { error: "week_start_date (YYYY-MM-DD) is required" },
-        { status: 400 }
-      );
-    }
-    if (!isValidDayOfWeek(day_of_week)) {
-      return NextResponse.json(
-        { error: "day_of_week (0-6) is required" },
-        { status: 400 }
-      );
-    }
-    if (!isValidMealType(meal_type)) {
-      return NextResponse.json(
-        { error: "meal_type must be one of: breakfast, lunch, dinner, snack" },
-        { status: 400 }
-      );
-    }
-    if (!recipe_name || typeof recipe_name !== "string") {
-      return NextResponse.json(
-        { error: "recipe_name is required" },
-        { status: 400 }
-      );
-    }
-    if (!recipe_json || typeof recipe_json !== "object") {
-      return NextResponse.json(
-        { error: "recipe_json is required" },
-        { status: 400 }
-      );
-    }
+    const validated = validateRequest(postBodySchema, body);
 
     const { data, error: upsertError } = await (await supabase())
       .from("meal_plans")
       .upsert(
         {
           user_id: user.id,
-          week_start_date,
-          day_of_week,
-          meal_type,
-          recipe_id: recipe_id ?? null,
-          recipe_name,
-          recipe_json,
-          servings: typeof servings === "number" && servings > 0 ? servings : 1,
-          notes: notes ?? null,
+          ...validated,
         },
         { onConflict: "user_id,week_start_date,day_of_week,meal_type" }
       )
@@ -146,11 +142,12 @@ export async function POST(req: Request) {
 
     if (upsertError) {
       console.error(upsertError);
-      return NextResponse.json({ error: upsertError.message }, { status: 500 });
+      return NextResponse.json({ error: "Failed to save entry" }, { status: 500 });
     }
 
     return NextResponse.json({ entry: data }, { status: 201 });
   } catch (e) {
+    if (e instanceof NextResponse) throw e;
     console.error(e);
     let message = "Unknown error occurred";
     if (e instanceof Error) message = e.message;
@@ -175,35 +172,32 @@ export async function PATCH(req: Request) {
     } = await (await supabase()).auth.getUser(token);
     if (error || !user?.id) return new NextResponse(null, { status: 401 });
 
-    const body = await req.json();
-    const { id, servings, notes } = body;
-
-    if (!id || typeof id !== "string") {
-      return NextResponse.json({ error: "id is required" }, { status: 400 });
-    }
-
-    const updates: Record<string, unknown> = {};
-    if (typeof servings === "number" && servings > 0) updates.servings = servings;
-    if (notes !== undefined) updates.notes = notes ?? null;
-
-    if (Object.keys(updates).length === 0) {
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
       return NextResponse.json(
-        { error: "servings or notes must be provided" },
+        { error: "Invalid JSON body" },
         { status: 400 }
       );
     }
 
+    const validated = validateRequest(patchBodySchema, body);
+
     const { data, error: updateError } = await (await supabase())
       .from("meal_plans")
-      .update(updates)
-      .eq("id", id)
+      .update({
+        ...(validated.servings !== undefined && { servings: validated.servings }),
+        ...(validated.notes !== undefined && { notes: validated.notes }),
+      })
+      .eq("id", validated.id)
       .eq("user_id", user.id)
       .select("*")
-      .single();
+      .maybeSingle();
 
     if (updateError) {
       console.error(updateError);
-      return NextResponse.json({ error: updateError.message }, { status: 500 });
+      return NextResponse.json({ error: "Failed to update entry" }, { status: 500 });
     }
     if (!data) {
       return NextResponse.json({ error: "Entry not found" }, { status: 404 });
@@ -211,6 +205,7 @@ export async function PATCH(req: Request) {
 
     return NextResponse.json({ entry: data }, { status: 200 });
   } catch (e) {
+    if (e instanceof NextResponse) throw e;
     console.error(e);
     let message = "Unknown error occurred";
     if (e instanceof Error) message = e.message;
@@ -235,15 +230,22 @@ export async function DELETE(req: Request) {
     } = await (await supabase()).auth.getUser(token);
     if (error || !user?.id) return new NextResponse(null, { status: 401 });
 
-    const { id } = await req.json();
-    if (!id || typeof id !== "string") {
-      return NextResponse.json({ error: "id is required" }, { status: 400 });
+    let body: unknown;
+    try {
+      body = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON body" },
+        { status: 400 }
+      );
     }
+
+    const validated = validateRequest(deleteBodySchema, body);
 
     const { error: deleteError } = await (await supabase())
       .from("meal_plans")
       .delete()
-      .eq("id", id)
+      .eq("id", validated.id)
       .eq("user_id", user.id);
 
     if (deleteError) {
@@ -253,6 +255,7 @@ export async function DELETE(req: Request) {
 
     return new NextResponse(null, { status: 204 });
   } catch (e) {
+    if (e instanceof NextResponse) throw e;
     console.error(e);
     let message = "Unknown error occurred";
     if (e instanceof Error) message = e.message;

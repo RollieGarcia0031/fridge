@@ -49,6 +49,7 @@ export default function MealPlanCalendar() {
     currentWeekStart,
     navigateWeek,
     fetchMealPlan,
+    goToCurrentWeek,
   } = useDashboardContext()!;
 
   const [dialogState, setDialogState] = useState<{
@@ -126,7 +127,7 @@ export default function MealPlanCalendar() {
         </div>
 
         <button
-          onClick={() => navigateWeek(0)}
+          onClick={goToCurrentWeek}
           disabled={isCurrentWeek(currentWeekStart)}
           className="text-[10px] font-bold uppercase tracking-widest text-primary hover:text-primary/80 disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-2 py-1"
         >
@@ -149,7 +150,9 @@ export default function MealPlanCalendar() {
       {/* Calendar Grid */}
       {!isLoadingMealPlan && (
         <div className="flex-1 overflow-auto">
-          <div className="grid grid-cols-7 gap-1 mb-2">
+          <div className="grid grid-cols-8 gap-1 mb-2">
+            {/* Empty corner cell for meal label column */}
+            <div className="text-center text-[10px] font-bold uppercase tracking-widest text-text-muted py-2 px-1" />
             {DAY_LABELS.map((day, i) => (
               <div key={i} className="text-center text-[10px] font-bold uppercase tracking-widest text-text-muted py-2 px-1">
                 {day}
@@ -157,7 +160,7 @@ export default function MealPlanCalendar() {
             ))}
           </div>
 
-          <div className="grid grid-cols-7 gap-1">
+          <div className="grid grid-cols-8 gap-1">
             {MEAL_TYPES.map((mealType, mealIndex) => (
               <motion.div
                 key={mealType}
@@ -168,7 +171,7 @@ export default function MealPlanCalendar() {
               >
                 {/* Meal Type Label */}
                 <div className="col-span-1 flex items-center justify-center px-1 py-2">
-                  <span className="text-[10px] font-bold uppercase tracking-widest text-text-muted writing-vertical text-right pr-2">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-text-muted">
                     {MEAL_TYPE_LABELS[mealType]}
                   </span>
                 </div>

@@ -237,6 +237,11 @@ interface DashboardContextProps {
    * navigate to previous/next week
    */
   navigateWeek: (delta: number) => void;
+
+  /**
+   * navigate to current week (today)
+   */
+  goToCurrentWeek: () => void;
 }
 
 export const DashboardContext = createContext<DashboardContextProps | undefined>(undefined!);
@@ -434,13 +439,19 @@ export function DashboardProvider({children}:{
 
   // ISO date string (YYYY-MM-DD) of the current week's Monday
   const [currentWeekStart, setCurrentWeekStart] = useState<string>(() => {
-    // default to current week's Monday
+    // default to current week's Monday - build from local date parts to avoid UTC drift
     const now = new Date();
     const day = now.getDay(); // 0=Sun .. 6=Sat
     const diff = now.getDate() - day + (day === 0 ? -6 : 1); // adjust for Monday start
-    const monday = new Date(now.setDate(diff));
-    return monday.toISOString().split('T')[0];
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
+    const yyyy = monday.getFullYear();
+    const mm = String(monday.getMonth() + 1).padStart(2, '0');
+    const dd = String(monday.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
   });
+
+  // request-id ref for stale-response guard (like refreshRecommendedRecipes)
+  const mealPlanRequestIdRef = useRef(0);
 
 
   /**
@@ -695,14 +706,28 @@ export function DashboardProvider({children}:{
    * fetch the meal plan for a given week
    */
   async function fetchMealPlan(weekStart: string){
+    const requestId = ++mealPlanRequestIdRef.current;
+    
     try {
       setIsLoadingMealPlan(true);
       const data = await getMealPlan(weekStart);
+      
+      // discard stale responses
+      if (requestId !== mealPlanRequestIdRef.current) return;
+      if (weekStart !== currentWeekStart) return;
+      
       setMealPlanEntries(data);
     } catch (error){
+      // discard stale errors
+      if (requestId !== mealPlanRequestIdRef.current) return;
+      if (weekStart !== currentWeekStart) return;
+      
       console.error(error);
+      setMealPlanEntries([]);
     } finally {
-      setIsLoadingMealPlan(false);
+      if (requestId === mealPlanRequestIdRef.current) {
+        setIsLoadingMealPlan(false);
+      }
     }
   }
 
@@ -762,11 +787,25 @@ export function DashboardProvider({children}:{
    * navigate to previous/next week
    */
   function navigateWeek(delta: number){
-    const current = new Date(currentWeekStart);
+    // parse YYYY-MM-DD as local date parts to avoid UTC drift
+    const [y, m, d] = currentWeekStart.split('-').map(Number);
+    const current = new Date(y, m - 1, d);
     current.setDate(current.getDate() + delta * 7);
-    const nextWeekStart = current.toISOString().split('T')[0];
+    const nextWeekStart = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`;
     setCurrentWeekStart(nextWeekStart);
-    fetchMealPlan(nextWeekStart);
+    // fetchMealPlan will be called by the effect when currentWeekStart changes
+  }
+
+  /**
+   * navigate to current week (today)
+   */
+  function goToCurrentWeek(){
+    const now = new Date();
+    const day = now.getDay(); // 0=Sun .. 6=Sat
+    const diff = now.getDate() - day + (day === 0 ? -6 : 1);
+    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
+    const nextWeekStart = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
+    setCurrentWeekStart(nextWeekStart);
   }
   
   return (
@@ -831,7 +870,8 @@ export function DashboardProvider({children}:{
       addMealPlanEntry,
       updateMealPlanEntry,
       deleteMealPlanEntry,
-      navigateWeek
+      navigateWeek,
+      goToCurrentWeek
     }}>
       {children}
     </DashboardContext.Provider>
