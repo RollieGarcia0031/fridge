@@ -76,7 +76,9 @@ export default function MealPlanCalendar() {
     // Convert display index (0=Mon) back to 0=Sun
     const dbDayOfWeek = (dayOfWeek + 1) % 7;
     return mealPlanEntries.find(e => 
-      e.day_of_week === dbDayOfWeek && e.meal_type === mealType
+      e.week_start_date === currentWeekStart &&
+      e.day_of_week === dbDayOfWeek && 
+      e.meal_type === mealType
     );
   };
 

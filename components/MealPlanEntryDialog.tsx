@@ -85,9 +85,12 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
 
       const resolvedWeekStart = entry?.week_start_date ?? weekStart;
       
+      // Normalize servings to integer (API requires integer)
+      const normalizedServings = Math.round(Math.max(1, Math.min(20, servings)));
+      
       // Handle edit without recipe change first - skip recipe lookup entirely
       if (entry && !isChangingRecipe) {
-        await updateMealPlanEntry(entry.id, { servings, notes: notes || null });
+        await updateMealPlanEntry(entry.id, { servings: normalizedServings, notes: notes || null });
         toast.success("Meal plan updated");
         onClose();
         return;
@@ -131,7 +134,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
         recipe_id: recipeId,
         recipe_name: recipe.recipe_name,
         recipe_json: recipe,
-        servings,
+        servings: normalizedServings,
         notes: notes || null,
       };
 
@@ -219,7 +222,8 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
               <button
                 type="button"
                 onClick={() => setSelectedRecipeId("generate")}
-                className="w-full flex items-center gap-3 p-3 bg-primary/10 border border-primary/30 rounded-lg hover:bg-primary/20 transition-colors text-left"
+                disabled={isSaving}
+                className="w-full flex items-center gap-3 p-3 bg-primary/10 border border-primary/30 rounded-lg hover:bg-primary/20 transition-colors text-left disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center text-primary shrink-0">
                   ⚡
@@ -256,7 +260,8 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
                         value={saved.id}
                         checked={selectedRecipeId === saved.id}
                         onChange={() => setSelectedRecipeId(saved.id)}
-                        className="w-4 h-4 shrink-0 accent-primary cursor-pointer"
+                        disabled={isSaving}
+                        className="w-4 h-4 shrink-0 accent-primary cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       />
                       <div className="flex-1 min-w-0 space-y-0.5">
                         <span className="font-medium text-sm truncate block">{saved.recipe_name}</span>
@@ -284,7 +289,8 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
               max={20}
               value={servings}
               onChange={(e) => setServings(Math.max(1, Math.min(20, Number(e.target.value) || 1)))}
-              className="w-full h-10 px-3 text-sm bg-bg-subtle border border-border rounded-lg focus:border-primary focus:outline-none"
+              disabled={isSaving}
+              className="w-full h-10 px-3 text-sm bg-bg-subtle border border-border rounded-lg focus:border-primary focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
             />
           </div>
 
@@ -299,7 +305,8 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g., prep night before, double batch for leftovers..."
               rows={3}
-              className="w-full h-24 px-3 py-2 text-sm bg-bg-subtle border border-border rounded-lg focus:border-primary focus:outline-none resize-none"
+              disabled={isSaving}
+              className="w-full h-24 px-3 py-2 text-sm bg-bg-subtle border border-border rounded-lg focus:border-primary focus:outline-none resize-none disabled:opacity-50 disabled:cursor-not-allowed"
             />
           </div>
         </div>

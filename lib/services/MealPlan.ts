@@ -6,6 +6,10 @@ const mealPlanCache = new Map<string, MealPlanEntry[]>();
 // Mutation generation counter per user/week - incremented on each upsert/update/delete
 const cacheGeneration = new Map<string, number>();
 
+// Track pending GET requests to invalidate them on mutation
+// Map<cacheKey, Set<generationAtStart>>
+const pendingReads = new Map<string, Set<number>>();
+
 function cacheKey(userId: string, weekStart: string): string {
   return `${userId}:${weekStart}`;
 }
@@ -16,6 +20,32 @@ function getGeneration(key: string): number {
 
 function incrementGeneration(key: string): void {
   cacheGeneration.set(key, getGeneration(key) + 1);
+  // Also increment generation for any pending reads of this key
+  const pending = pendingReads.get(key);
+  if (pending) {
+    for (const gen of pending) {
+      cacheGeneration.set(`${key}:pending:${gen}`, getGeneration(`${key}:pending:${gen}`) + 1);
+    }
+  }
+}
+
+// Register a pending read for a key
+function registerPendingRead(key: string, generation: number): void {
+  if (!pendingReads.has(key)) {
+    pendingReads.set(key, new Set());
+  }
+  pendingReads.get(key)!.add(generation);
+}
+
+// Unregister a pending read
+function unregisterPendingRead(key: string, generation: number): void {
+  const pending = pendingReads.get(key);
+  if (pending) {
+    pending.delete(generation);
+    if (pending.size === 0) {
+      pendingReads.delete(key);
+    }
+  }
 }
 
 /**
@@ -50,24 +80,36 @@ export async function getMealPlan(
 
   // Capture generation before fetch to detect mutations during request
   const generationAtStart = getGeneration(key);
-
-  const res = await fetch(`/api/meal-plans?week_start=${weekStart}`, {
-    method: "GET",
-    headers: {
-      Authorization: `Bearer ${refreshToken.data.session?.access_token}`,
-    },
-  });
-
-  if (!res.ok) throw new Error("Failed to fetch meal plan");
-
-  const data = await res.json();
   
-  // Only cache if no mutation occurred during the fetch
-  if (getGeneration(key) === generationAtStart) {
-    mealPlanCache.set(key, data.entries);
+  // Register this pending read
+  registerPendingRead(key, generationAtStart);
+
+  try {
+    const res = await fetch(`/api/meal-plans?week_start=${weekStart}`, {
+      method: "GET",
+      headers: {
+        Authorization: `Bearer ${refreshToken.data.session?.access_token}`,
+      },
+    });
+
+    if (!res.ok) throw new Error("Failed to fetch meal plan");
+
+    const data = await res.json();
+    
+    // Unregister pending read
+    unregisterPendingRead(key, generationAtStart);
+    
+    // Only cache if no mutation occurred during the fetch
+    if (getGeneration(key) === generationAtStart) {
+      mealPlanCache.set(key, data.entries);
+    }
+    
+    return data.entries;
+  } catch (error) {
+    // Unregister pending read on error too
+    unregisterPendingRead(key, generationAtStart);
+    throw error;
   }
-  
-  return data.entries;
 }
 
 /**
