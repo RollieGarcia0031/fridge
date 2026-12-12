@@ -7,6 +7,7 @@ import { VscDebugContinue } from "react-icons/vsc";
 import { IoFlash } from "react-icons/io5";
 import SuggestedDialog, { RecipeCard } from "@/components/SuggestedDialog";
 import PreferencesDialog from "@/components/PreferencesDialog";
+import MealPlanCalendar from "@/components/MealPlanCalendar";
 import { Oval, TailSpin } from "react-loader-spinner";
 import { motion, AnimatePresence } from "framer-motion";
 import {
@@ -592,7 +593,16 @@ function Home() {
               )}
             </motion.section>
           )}
-        </motion.div>
+
+        {/* Meal Plan Calendar */}
+        <motion.section
+          initial={{ opacity: 0, y: 12 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="card p-6 bg-bg-card border-white/10"
+        >
+          <MealPlanCalendar />
+        </motion.section>
+      </motion.div>
       </main>
 
       <SuggestedDialog />

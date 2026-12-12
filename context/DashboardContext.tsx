@@ -8,6 +8,8 @@ import {
 import { getRecommendedMeals, MealFilters } from '@/lib/services/Meal';
 import { getPresets, savePreset, deletePreset } from '@/lib/services/Presets';
 import { getPreferences, savePreferences as persistPreferences } from '@/lib/services/Preferences';
+import { getMealPlan, upsertMealPlanEntry, updateMealPlanEntry as updateMealPlanEntryApi, deleteMealPlanEntry as deleteMealPlanEntryApi } from '@/lib/services/MealPlan';
+import { MealPlanEntry } from '@/types/MealPlan';
 
 /**
  * supported dish type filters for recipe suggestions
@@ -192,6 +194,49 @@ interface DashboardContextProps {
    * delete a preset by id
    */
   removePreset: (id: string) => Promise<void>;
+
+  /**
+   * list of meal plan entries for the current week
+   */
+  mealPlanEntries: MealPlanEntry[];
+  setMealPlanEntries: Dispatch<SetStateAction<MealPlanEntry[]>>;
+
+  /**
+   * loading state for fetching the meal plan
+   */
+  isLoadingMealPlan: boolean;
+  setIsLoadingMealPlan: (isLoadingMealPlan: boolean) => void;
+
+  /**
+   * ISO date string (YYYY-MM-DD) of the current week's Monday
+   */
+  currentWeekStart: string;
+  setCurrentWeekStart: (weekStart: string) => void;
+
+  /**
+   * fetch the meal plan for a given week
+   */
+  fetchMealPlan: (weekStart: string) => Promise<void>;
+
+  /**
+   * add a new meal plan entry
+   */
+  addMealPlanEntry: (entry: Omit<MealPlanEntry, 'id' | 'created_at' | 'updated_at'>) => Promise<void>;
+
+  /**
+   * update an existing meal plan entry (servings/notes)
+   */
+  updateMealPlanEntry: (id: string, patch: Partial<Pick<MealPlanEntry, 'servings' | 'notes'>>) => Promise<void>;
+
+  /**
+   * delete a meal plan entry
+   */
+  deleteMealPlanEntry: (id: string) => Promise<void>;
+
+  /**
+   * navigate to previous/next week
+   */
+  navigateWeek: (delta: number) => void;
 }
 
 export const DashboardContext = createContext<DashboardContextProps | undefined>(undefined!);
@@ -380,6 +425,22 @@ export function DashboardProvider({children}:{
 
   // loading state for fetching presets
   const [isLoadingPresets, setIsLoadingPresets] = useState(false);
+
+  // meal plan entries for the current week
+  const [mealPlanEntries, setMealPlanEntries] = useState<MealPlanEntry[]>([]);
+
+  // loading state for fetching the meal plan
+  const [isLoadingMealPlan, setIsLoadingMealPlan] = useState(false);
+
+  // ISO date string (YYYY-MM-DD) of the current week's Monday
+  const [currentWeekStart, setCurrentWeekStart] = useState<string>(() => {
+    // default to current week's Monday
+    const now = new Date();
+    const day = now.getDay(); // 0=Sun .. 6=Sat
+    const diff = now.getDate() - day + (day === 0 ? -6 : 1); // adjust for Monday start
+    const monday = new Date(now.setDate(diff));
+    return monday.toISOString().split('T')[0];
+  });
 
 
   /**
@@ -629,6 +690,84 @@ export function DashboardProvider({children}:{
     await deletePreset(id);
     setPresets(prev => prev.filter(p => p.id !== id));
   }
+
+  /**
+   * fetch the meal plan for a given week
+   */
+  async function fetchMealPlan(weekStart: string){
+    try {
+      setIsLoadingMealPlan(true);
+      const data = await getMealPlan(weekStart);
+      setMealPlanEntries(data);
+    } catch (error){
+      console.error(error);
+    } finally {
+      setIsLoadingMealPlan(false);
+    }
+  }
+
+  /**
+   * add a new meal plan entry
+   */
+  async function addMealPlanEntry(entry: Omit<MealPlanEntry, 'id' | 'created_at' | 'updated_at'>){
+    try {
+      const saved = await upsertMealPlanEntry(entry);
+      setMealPlanEntries(prev => {
+        // upsert on unique key (user_id, week_start_date, day_of_week, meal_type)
+        const existingIndex = prev.findIndex(e => 
+          e.week_start_date === entry.week_start_date &&
+          e.day_of_week === entry.day_of_week &&
+          e.meal_type === entry.meal_type
+        );
+        if (existingIndex >= 0) {
+          const next = [...prev];
+          next[existingIndex] = saved;
+          return next;
+        }
+        return [...prev, saved];
+      });
+    } catch (error) {
+      console.error(error);
+      throw error;
+    }
+  }
+
+  /**
+   * update an existing meal plan entry (servings/notes)
+   */
+  async function updateMealPlanEntry(id: string, patch: Partial<Pick<MealPlanEntry, 'servings' | 'notes'>>){
+    try {
+      const saved = await updateMealPlanEntryApi(id, patch);
+      setMealPlanEntries(prev => prev.map(e => e.id === id ? saved : e));
+    } catch (error) {
+      console.error(error);
+      throw error;
+    }
+  }
+
+  /**
+   * delete a meal plan entry
+   */
+  async function deleteMealPlanEntry(id: string){
+    try {
+      await deleteMealPlanEntryApi(id);
+      setMealPlanEntries(prev => prev.filter(e => e.id !== id));
+    } catch (error) {
+      console.error(error);
+      throw error;
+    }
+  }
+
+  /**
+   * navigate to previous/next week
+   */
+  function navigateWeek(delta: number){
+    const current = new Date(currentWeekStart);
+    current.setDate(current.getDate() + delta * 7);
+    const nextWeekStart = current.toISOString().split('T')[0];
+    setCurrentWeekStart(nextWeekStart);
+    fetchMealPlan(nextWeekStart);
+  }
   
   return (
     <DashboardContext.Provider value={{
@@ -681,7 +820,18 @@ export function DashboardProvider({children}:{
       fetchPresets,
       addPreset,
       applyPreset,
-      removePreset
+      removePreset,
+      mealPlanEntries,
+      setMealPlanEntries,
+      isLoadingMealPlan,
+      setIsLoadingMealPlan,
+      currentWeekStart,
+      setCurrentWeekStart,
+      fetchMealPlan,
+      addMealPlanEntry,
+      updateMealPlanEntry,
+      deleteMealPlanEntry,
+      navigateWeek
     }}>
       {children}
     </DashboardContext.Provider>

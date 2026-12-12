@@ -1,0 +1,251 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { IoChevronBack, IoChevronForward, IoCalendarOutline, IoAddCircleOutline } from "react-icons/io5";
+import { motion, AnimatePresence } from "framer-motion";
+import { useDashboardContext } from "@/context/DashboardContext";
+import MealPlanEntryDialog from "./MealPlanEntryDialog";
+import { MealPlanEntry } from "@/types/MealPlan";
+
+const MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
+const MEAL_TYPE_LABELS: Record<string, string> = {
+  breakfast: "Breakfast",
+  lunch: "Lunch",
+  dinner: "Dinner",
+  snack: "Snack",
+};
+const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const DAY_LABELS_FULL = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+function getWeekStartDate(weekStart: string): Date {
+  return new Date(weekStart + "T00:00:00");
+}
+
+function formatWeekRange(weekStart: string): string {
+  const start = getWeekStartDate(weekStart);
+  const end = new Date(start);
+  end.setDate(end.getDate() + 6);
+  
+  const options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
+  return `${start.toLocaleDateString("en-US", options)} – ${end.toLocaleDateString("en-US", options)}`;
+}
+
+function isCurrentWeek(weekStart: string): boolean {
+  const now = new Date();
+  const currentMonday = new Date(now);
+  const day = now.getDay(); // 0=Sun
+  const diff = now.getDate() - day + (day === 0 ? -6 : 1);
+  currentMonday.setDate(diff);
+  currentMonday.setHours(0, 0, 0, 0);
+  
+  const weekStartDate = getWeekStartDate(weekStart);
+  return weekStartDate.getTime() === currentMonday.getTime();
+}
+
+export default function MealPlanCalendar() {
+  const {
+    mealPlanEntries,
+    isLoadingMealPlan,
+    currentWeekStart,
+    navigateWeek,
+    fetchMealPlan,
+  } = useDashboardContext()!;
+
+  const [dialogState, setDialogState] = useState<{
+    open: boolean;
+    dayOfWeek: number;
+    mealType: string;
+    entry: MealPlanEntry | null;
+  }>({
+    open: false,
+    dayOfWeek: 0,
+    mealType: "breakfast",
+    entry: null,
+  });
+
+  // Fetch meal plan when week changes
+  useEffect(() => {
+    fetchMealPlan(currentWeekStart);
+  }, [currentWeekStart, fetchMealPlan]);
+
+  // Helper to find entry for a specific day/meal
+  const getEntry = (dayOfWeek: number, mealType: string): MealPlanEntry | undefined => {
+    // Convert display index (0=Mon) back to 0=Sun
+    const dbDayOfWeek = (dayOfWeek + 1) % 7;
+    return mealPlanEntries.find(e => 
+      e.day_of_week === dbDayOfWeek && e.meal_type === mealType
+    );
+  };
+
+  const handleCellClick = (dayOfWeek: number, mealType: string) => {
+    const entry = getEntry(dayOfWeek, mealType);
+    setDialogState({
+      open: true,
+      dayOfWeek: (dayOfWeek + 1) % 7, // Convert back to 0=Sun for storage
+      mealType,
+      entry: entry ?? null,
+    });
+  };
+
+  const handleDialogClose = () => {
+    setDialogState({ open: false, dayOfWeek: 0, mealType: "breakfast", entry: null });
+  };
+
+  return (
+    <div className="card p-6 bg-bg-card border-white/10 flex flex-col h-full">
+      {/* Header */}
+      <div className="flex items-center justify-between mb-6">
+        <div className="flex items-center gap-4">
+          <button
+            onClick={() => navigateWeek(-1)}
+            className="p-2 bg-bg-subtle border border-border rounded-lg hover:border-primary/40 hover:bg-bg-subtle/50 transition-colors"
+            aria-label="Previous week"
+          >
+            <IoChevronBack className="text-lg text-text" />
+          </button>
+          
+          <div className="text-center flex-1">
+            <div className="flex items-center justify-center gap-2 mb-1">
+              <IoCalendarOutline className="text-text-muted" />
+              <span className="font-semibold text-text">{formatWeekRange(currentWeekStart)}</span>
+            </div>
+            {isCurrentWeek(currentWeekStart) && (
+              <span className="text-[10px] font-bold uppercase tracking-widest bg-accent/15 text-accent px-2 py-0.5 rounded-full">
+                This Week
+              </span>
+            )}
+          </div>
+
+          <button
+            onClick={() => navigateWeek(1)}
+            className="p-2 bg-bg-subtle border border-border rounded-lg hover:border-primary/40 hover:bg-bg-subtle/50 transition-colors"
+            aria-label="Next week"
+          >
+            <IoChevronForward className="text-lg text-text" />
+          </button>
+        </div>
+
+        <button
+          onClick={() => navigateWeek(0)}
+          disabled={isCurrentWeek(currentWeekStart)}
+          className="text-[10px] font-bold uppercase tracking-widest text-primary hover:text-primary/80 disabled:opacity-40 disabled:cursor-not-allowed transition-colors px-2 py-1"
+        >
+          Today
+        </button>
+      </div>
+
+      {/* Loading State */}
+      {isLoadingMealPlan && mealPlanEntries.length === 0 && (
+        <div className="flex-1 flex items-center justify-center">
+          <div className="text-center space-y-2">
+            <div className="w-12 h-12 rounded-full bg-bg-subtle flex items-center justify-center text-2xl mx-auto">
+              📅
+            </div>
+            <p className="text-text-muted">Loading meal plan...</p>
+          </div>
+        </div>
+      )}
+
+      {/* Calendar Grid */}
+      {!isLoadingMealPlan && (
+        <div className="flex-1 overflow-auto">
+          <div className="grid grid-cols-7 gap-1 mb-2">
+            {DAY_LABELS.map((day, i) => (
+              <div key={i} className="text-center text-[10px] font-bold uppercase tracking-widest text-text-muted py-2 px-1">
+                {day}
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-7 gap-1">
+            {MEAL_TYPES.map((mealType, mealIndex) => (
+              <motion.div
+                key={mealType}
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ delay: mealIndex * 0.05 }}
+                className="contents"
+              >
+                {/* Meal Type Label */}
+                <div className="col-span-1 flex items-center justify-center px-1 py-2">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-text-muted writing-vertical text-right pr-2">
+                    {MEAL_TYPE_LABELS[mealType]}
+                  </span>
+                </div>
+
+                {/* Days for this meal type */}
+                {DAY_LABELS.map((_, dayIndex) => {
+                  const entry = getEntry(dayIndex, mealType);
+                  return (
+                    <motion.div
+                      key={dayIndex}
+                      layout
+                      initial={{ opacity: 0, scale: 0.95 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.95 }}
+                    >
+                      <button
+                        onClick={() => handleCellClick(dayIndex, mealType)}
+                        className={`w-full aspect-square relative p-2 bg-bg-subtle/50 border rounded-lg transition-all hover:border-primary/40 hover:bg-bg-subtle ${
+                          entry ? "border-primary/30 bg-primary/5" : "border-border"
+                        }`}
+                        aria-label={entry 
+                          ? `${DAY_LABELS_FULL[dayIndex]} ${MEAL_TYPE_LABELS[mealType]}: ${entry.recipe_name}` 
+                          : `Add ${MEAL_TYPE_LABELS[mealType].toLowerCase()} for ${DAY_LABELS_FULL[dayIndex]}`}
+                      >
+                        {entry ? (
+                          <div className="h-full flex flex-col justify-between">
+                            <div className="flex items-center justify-between">
+                              <span className="font-medium text-sm truncate">{entry.recipe_name}</span>
+                              {entry.servings > 1 && (
+                                <span className="text-[10px] font-bold text-text-muted bg-bg-subtle px-1.5 py-0.5 rounded">
+                                  ×{entry.servings}
+                                </span>
+                              )}
+                            </div>
+                            {entry.notes && (
+                              <span className="text-xs text-text-muted truncate line-clamp-1">{entry.notes}</span>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="h-full flex items-center justify-center">
+                            <IoAddCircleOutline className="text-text-muted/50 text-xl hover:text-primary/80 transition-colors" />
+                          </div>
+                        )}
+                      </button>
+                    </motion.div>
+                  );
+                })}
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Empty State */}
+      {!isLoadingMealPlan && mealPlanEntries.length === 0 && (
+        <div className="flex-1 flex flex-col items-center justify-center text-center opacity-50 space-y-4">
+          <div className="w-16 h-16 rounded-full bg-bg-subtle flex items-center justify-center text-2xl">
+            📅
+          </div>
+          <p className="font-medium text-text">No meals planned this week</p>
+          <p className="text-sm text-text-muted max-w-xs">
+            Click any cell to add a meal from your saved recipes or generate a new one with AI.
+          </p>
+        </div>
+      )}
+
+      {/* Dialog */}
+      <AnimatePresence>
+        {dialogState.open && (
+          <MealPlanEntryDialog
+            dayOfWeek={dialogState.dayOfWeek}
+            mealType={dialogState.mealType as 'breakfast' | 'lunch' | 'dinner' | 'snack'}
+            entry={dialogState.entry}
+            onClose={handleDialogClose}
+          />
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
