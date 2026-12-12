@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useRef, useEffect, Dispatch, SetStateAction } from "react";
+import { createContext, useContext, useState, useRef, useEffect, useCallback, Dispatch, SetStateAction } from "react";
 import { inputOption } from '@/app/page';
 import {
   getOwnedIngredients,
@@ -10,6 +10,7 @@ import { getPresets, savePreset, deletePreset } from '@/lib/services/Presets';
 import { getPreferences, savePreferences as persistPreferences } from '@/lib/services/Preferences';
 import { getMealPlan, upsertMealPlanEntry, updateMealPlanEntry as updateMealPlanEntryApi, deleteMealPlanEntry as deleteMealPlanEntryApi } from '@/lib/services/MealPlan';
 import { MealPlanEntry } from '@/types/MealPlan';
+import { addWeeksISO, getMondayISO } from '@/lib/date';
 
 /**
  * supported dish type filters for recipe suggestions
@@ -438,17 +439,7 @@ export function DashboardProvider({children}:{
   const [isLoadingMealPlan, setIsLoadingMealPlan] = useState(true);
 
   // ISO date string (YYYY-MM-DD) of the current week's Monday
-  const [currentWeekStart, setCurrentWeekStart] = useState<string>(() => {
-    // default to current week's Monday - build from local date parts to avoid UTC drift
-    const now = new Date();
-    const day = now.getDay(); // 0=Sun .. 6=Sat
-    const diff = now.getDate() - day + (day === 0 ? -6 : 1); // adjust for Monday start
-    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
-    const yyyy = monday.getFullYear();
-    const mm = String(monday.getMonth() + 1).padStart(2, '0');
-    const dd = String(monday.getDate()).padStart(2, '0');
-    return `${yyyy}-${mm}-${dd}`;
-  });
+  const [currentWeekStart, setCurrentWeekStart] = useState<string>(() => getMondayISO());
 
   // request-id ref for stale-response guard (like refreshRecommendedRecipes)
   const mealPlanRequestIdRef = useRef(0);
@@ -703,9 +694,14 @@ export function DashboardProvider({children}:{
   }
 
   /**
-   * fetch the meal plan for a given week
+   * fetch the meal plan for a given week.
+   *
+   * Wrapped in useCallback so consumers can depend on it in effects without
+   * re-triggering on every provider render (that caused an infinite refetch
+   * loop: fetch -> state update -> new function identity -> effect again).
+   * The identity intentionally changes only when the selected week changes.
    */
-  async function fetchMealPlan(weekStart: string){
+  const fetchMealPlan = useCallback(async (weekStart: string) => {
     const requestId = ++mealPlanRequestIdRef.current;
     
     try {
@@ -729,7 +725,7 @@ export function DashboardProvider({children}:{
         setIsLoadingMealPlan(false);
       }
     }
-  }
+  }, [currentWeekStart]);
 
   /**
    * add a new meal plan entry
@@ -787,11 +783,8 @@ export function DashboardProvider({children}:{
    * navigate to previous/next week
    */
   function navigateWeek(delta: number){
-    // parse YYYY-MM-DD as local date parts to avoid UTC drift
-    const [y, m, d] = currentWeekStart.split('-').map(Number);
-    const current = new Date(y, m - 1, d);
-    current.setDate(current.getDate() + delta * 7);
-    const nextWeekStart = `${current.getFullYear()}-${String(current.getMonth() + 1).padStart(2, '0')}-${String(current.getDate()).padStart(2, '0')}`;
+    // keep the weekday stable (week start stays a Monday) without UTC drift
+    const nextWeekStart = addWeeksISO(currentWeekStart, delta);
     setCurrentWeekStart(nextWeekStart);
     // fetchMealPlan will be called by the effect when currentWeekStart changes
   }
@@ -800,12 +793,7 @@ export function DashboardProvider({children}:{
    * navigate to current week (today)
    */
   function goToCurrentWeek(){
-    const now = new Date();
-    const day = now.getDay(); // 0=Sun .. 6=Sat
-    const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-    const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + diff);
-    const nextWeekStart = `${monday.getFullYear()}-${String(monday.getMonth() + 1).padStart(2, '0')}-${String(monday.getDate()).padStart(2, '0')}`;
-    setCurrentWeekStart(nextWeekStart);
+    setCurrentWeekStart(getMondayISO());
   }
   
   return (

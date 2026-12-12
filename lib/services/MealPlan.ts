@@ -92,7 +92,14 @@ export async function getMealPlan(
       },
     });
 
-    if (!res.ok) throw new Error("Failed to fetch meal plan");
+    if (!res.ok) {
+      // surface the status + API message so a bad week_start / auth failure is
+      // diagnosable instead of a generic "failed to fetch"
+      const detail = await res.text().catch(() => "");
+      throw new Error(
+        `Failed to fetch meal plan (${res.status} ${res.statusText})${detail ? `: ${detail}` : ""}`
+      );
+    }
 
     const data = await res.json();
     

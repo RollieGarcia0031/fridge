@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { IoChevronBack, IoChevronForward, IoCalendarOutline, IoAddCircleOutline } from "react-icons/io5";
 import { TailSpin } from "react-loader-spinner";
-import { motion, AnimatePresence } from "framer-motion";
+import { AnimatePresence } from "framer-motion";
 import { useDashboardContext } from "@/context/DashboardContext";
 import MealPlanEntryDialog from "./MealPlanEntryDialog";
 import { MealPlanEntry } from "@/types/MealPlan";
+import { getMondayISO } from "@/lib/date";
 
 const MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
 const MEAL_TYPE_LABELS: Record<string, string> = {
@@ -32,15 +33,7 @@ function formatWeekRange(weekStart: string): string {
 }
 
 function isCurrentWeek(weekStart: string): boolean {
-  const now = new Date();
-  const currentMonday = new Date(now);
-  const day = now.getDay(); // 0=Sun
-  const diff = now.getDate() - day + (day === 0 ? -6 : 1);
-  currentMonday.setDate(diff);
-  currentMonday.setHours(0, 0, 0, 0);
-  
-  const weekStartDate = getWeekStartDate(weekStart);
-  return weekStartDate.getTime() === currentMonday.getTime();
+  return weekStart === getMondayISO();
 }
 
 export default function MealPlanCalendar() {
@@ -165,9 +158,9 @@ export default function MealPlanCalendar() {
           </div>
         )}
 
-        <div className="pointer-events-none" style={{ opacity: isLoadingMealPlan ? 0.6 : 1 }}>
-          <div className="flex-1 overflow-auto">
-            <div className="grid grid-cols-8 gap-1 mb-2">
+        <div className={isLoadingMealPlan ? "pointer-events-none opacity-60" : ""}>
+          {/* Day headers */}
+          <div className="grid grid-cols-8 gap-1 mb-2">
             {/* Empty corner cell for meal label column */}
             <div className="text-center text-[10px] font-bold uppercase tracking-widest text-text-muted py-2 px-1" />
             {DAY_LABELS.map((day, i) => (
@@ -177,15 +170,10 @@ export default function MealPlanCalendar() {
             ))}
           </div>
 
+          {/* Meal rows */}
           <div className="grid grid-cols-8 gap-1">
-            {MEAL_TYPES.map((mealType, mealIndex) => (
-              <motion.div
-                key={mealType}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: mealIndex * 0.05 }}
-                className="contents"
-              >
+            {MEAL_TYPES.map((mealType) => (
+              <Fragment key={mealType}>
                 {/* Meal Type Label */}
                 <div className="col-span-1 flex items-center justify-center px-1 py-2">
                   <span className="text-[10px] font-bold uppercase tracking-widest text-text-muted">
@@ -197,13 +185,7 @@ export default function MealPlanCalendar() {
                 {DAY_LABELS.map((_, dayIndex) => {
                   const entry = getEntry(dayIndex, mealType);
                   return (
-                    <motion.div
-                      key={dayIndex}
-                      layout
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.95 }}
-                    >
+                    <div key={dayIndex}>
                       <button
                         onClick={() => handleCellClick(dayIndex, mealType)}
                         className={`w-full aspect-square relative p-2 bg-bg-subtle/50 border rounded-lg transition-all hover:border-primary/40 hover:bg-bg-subtle ${
@@ -233,13 +215,12 @@ export default function MealPlanCalendar() {
                           </div>
                         )}
                       </button>
-                    </motion.div>
+                    </div>
                   );
                 })}
-              </motion.div>
+              </Fragment>
             ))}
           </div>
-        </div>
         </div>
       </div>
 
