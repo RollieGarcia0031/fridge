@@ -7,14 +7,14 @@ const VALID_MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
 // Zod schemas
 const getQuerySchema = z.object({
   week_start: z.string().date().refine(
-    (d) => new Date(d).getDay() === 1, // must be Monday
+    (d) => new Date(d).getUTCDay() === 1, // must be Monday (UTC)
     { message: "week_start must be a Monday (YYYY-MM-DD)" }
   ),
 });
 
 const postBodySchema = z.object({
   week_start_date: z.string().date().refine(
-    (d) => new Date(d).getDay() === 1,
+    (d) => new Date(d).getUTCDay() === 1,
     { message: "week_start_date must be a Monday (YYYY-MM-DD)" }
   ),
   day_of_week: z.number().int().min(0).max(6),
@@ -93,7 +93,7 @@ export async function GET(req: Request) {
 
     return NextResponse.json({ entries: data }, { status: 200 });
   } catch (e) {
-    if (e instanceof NextResponse) throw e;
+    if (e instanceof NextResponse) return e;
     console.error(e);
     return new NextResponse("Unknown error occurred", { status: 500 });
   }
@@ -147,7 +147,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ entry: data }, { status: 201 });
   } catch (e) {
-    if (e instanceof NextResponse) throw e;
+    if (e instanceof NextResponse) return e;
     console.error(e);
     let message = "Unknown error occurred";
     if (e instanceof Error) message = e.message;
@@ -205,7 +205,7 @@ export async function PATCH(req: Request) {
 
     return NextResponse.json({ entry: data }, { status: 200 });
   } catch (e) {
-    if (e instanceof NextResponse) throw e;
+    if (e instanceof NextResponse) return e;
     console.error(e);
     let message = "Unknown error occurred";
     if (e instanceof Error) message = e.message;
@@ -255,7 +255,7 @@ export async function DELETE(req: Request) {
 
     return new NextResponse(null, { status: 204 });
   } catch (e) {
-    if (e instanceof NextResponse) throw e;
+    if (e instanceof NextResponse) return e;
     console.error(e);
     let message = "Unknown error occurred";
     if (e instanceof Error) message = e.message;

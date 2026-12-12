@@ -15,6 +15,8 @@ interface MealPlanEntryDialogProps {
   mealType: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   /** Existing entry to edit, or null for new entry */
   entry: MealPlanEntry | null;
+  /** The week start date (YYYY-MM-DD) captured when dialog opened */
+  weekStart: string;
   /** Callback when dialog is closed (saved or cancelled) */
   onClose: () => void;
 }
@@ -27,13 +29,12 @@ const MEAL_TYPE_LABELS: Record<string, string> = {
   snack: "Snack",
 };
 
-export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClose }: MealPlanEntryDialogProps) {
+export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekStart, onClose }: MealPlanEntryDialogProps) {
   const { 
     generateRecipeNow, 
     addMealPlanEntry, 
     updateMealPlanEntry, 
-    deleteMealPlanEntry,
-    currentWeekStart 
+    deleteMealPlanEntry
   } = useDashboardContext()!;
 
   const [savedRecipes, setSavedRecipes] = useState<SavedRecipe[]>([]);
@@ -73,8 +74,16 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
     try {
       setIsSaving(true);
 
-      const weekStart = entry?.week_start_date ?? currentWeekStart;
+      const resolvedWeekStart = entry?.week_start_date ?? weekStart;
       
+      // Handle edit without recipe change first - skip recipe lookup entirely
+      if (entry && !isChangingRecipe) {
+        await updateMealPlanEntry(entry.id, { servings, notes: notes || null });
+        toast.success("Meal plan updated");
+        onClose();
+        return;
+      }
+
       let recipeId: string | null = null;
       let recipe: Recipe | null = null;
       
@@ -107,7 +116,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
       }
 
       const entryData = {
-        week_start_date: weekStart,
+        week_start_date: resolvedWeekStart,
         day_of_week: dayOfWeek,
         meal_type: mealType,
         recipe_id: recipeId,
@@ -118,13 +127,8 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
       };
 
       if (entry) {
-        // Update existing entry
-        // If recipe changed, use addMealPlanEntry (upsert), else use updateMealPlanEntry
-        if (isChangingRecipe) {
-          await addMealPlanEntry(entryData);
-        } else {
-          await updateMealPlanEntry(entry.id, { servings, notes: notes || null });
-        }
+        // Recipe changed - upsert
+        await addMealPlanEntry(entryData);
         toast.success("Meal plan updated");
       } else {
         // New entry
@@ -157,7 +161,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
       className="m-0 bg-transparent p-0 w-full max-w-xl"
       open
     >
-      <div className="fixed inset-0 bg-black/60 z-[-1]" onClick={onClose} />
+      <div className="fixed inset-0 bg-black/60 z-[-1]" onClick={isSaving ? () => {} : onClose} />
       <div className="card m-4 sm:m-auto p-6 bg-bg-card shadow-2xl border-white/10 max-h-[90dvh] flex flex-col gap-6 overflow-hidden">
         {/* Header */}
         <div className="flex items-start justify-between">
@@ -171,8 +175,9 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, onClos
             </p>
           </div>
           <button
-            onClick={onClose}
-            className="p-2 -mr-2 text-text-muted hover:text-red-500 transition-colors"
+            onClick={isSaving ? () => {} : onClose}
+            disabled={isSaving}
+            className="p-2 -mr-2 text-text-muted hover:text-red-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <IoIosCloseCircleOutline className="text-3xl" />
           </button>

@@ -57,11 +57,13 @@ export default function MealPlanCalendar() {
     dayOfWeek: number;
     mealType: string;
     entry: MealPlanEntry | null;
+    weekStart: string;
   }>({
     open: false,
     dayOfWeek: 0,
     mealType: "breakfast",
     entry: null,
+    weekStart: "",
   });
 
   // Fetch meal plan when week changes
@@ -85,11 +87,12 @@ export default function MealPlanCalendar() {
       dayOfWeek: (dayOfWeek + 1) % 7, // Convert back to 0=Sun for storage
       mealType,
       entry: entry ?? null,
+      weekStart: currentWeekStart, // Capture current week to prevent save-to-wrong-week
     });
   };
 
   const handleDialogClose = () => {
-    setDialogState({ open: false, dayOfWeek: 0, mealType: "breakfast", entry: null });
+    setDialogState({ open: false, dayOfWeek: 0, mealType: "breakfast", entry: null, weekStart: "" });
   };
 
   return (
@@ -245,6 +248,7 @@ export default function MealPlanCalendar() {
             dayOfWeek={dialogState.dayOfWeek}
             mealType={dialogState.mealType as 'breakfast' | 'lunch' | 'dinner' | 'snack'}
             entry={dialogState.entry}
+            weekStart={dialogState.weekStart}
             onClose={handleDialogClose}
           />
         )}
