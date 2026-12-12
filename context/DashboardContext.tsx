@@ -593,7 +593,7 @@ export function DashboardProvider({children}:{
     const presetIngredients: PresetIngredient[] = ownedIngredients.map(oi => ({
       id: oi.ingredient.id,
       name: oi.ingredient.name,
-      quantity: oi.quantity ?? undefined,
+      quantity: oi.quantity != null ? Number(oi.quantity) : undefined,
       expires_at: oi.expires_at ?? undefined,
     }));
 
