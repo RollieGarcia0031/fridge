@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { IoChevronBack, IoChevronForward, IoCalendarOutline, IoAddCircleOutline } from "react-icons/io5";
+import { TailSpin } from "react-loader-spinner";
 import { motion, AnimatePresence } from "framer-motion";
 import { useDashboardContext } from "@/context/DashboardContext";
 import MealPlanEntryDialog from "./MealPlanEntryDialog";
@@ -152,10 +153,21 @@ export default function MealPlanCalendar() {
         </div>
       )}
 
-      {/* Calendar Grid */}
-      {!isLoadingMealPlan && (
-        <div className="flex-1 overflow-auto">
-          <div className="grid grid-cols-8 gap-1 mb-2">
+      {/* Calendar Grid - always rendered to prevent flicker */}
+      <div className="flex-1 overflow-auto relative">
+        {/* Loading Overlay */}
+        {isLoadingMealPlan && (
+          <div className="absolute inset-0 bg-bg-card/80 backdrop-blur-sm flex items-center justify-center z-10">
+            <div className="text-center space-y-2">
+              <TailSpin height="32" width="32" color="var(--primary)" />
+              <p className="text-text-muted text-sm">Loading meal plan...</p>
+            </div>
+          </div>
+        )}
+
+        <div className="pointer-events-none" style={{ opacity: isLoadingMealPlan ? 0.6 : 1 }}>
+          <div className="flex-1 overflow-auto">
+            <div className="grid grid-cols-8 gap-1 mb-2">
             {/* Empty corner cell for meal label column */}
             <div className="text-center text-[10px] font-bold uppercase tracking-widest text-text-muted py-2 px-1" />
             {DAY_LABELS.map((day, i) => (
@@ -228,10 +240,11 @@ export default function MealPlanCalendar() {
             ))}
           </div>
         </div>
-      )}
+        </div>
+      </div>
 
-      {/* Empty State */}
-      {!isLoadingMealPlan && mealPlanEntries.length === 0 && (
+      {/* Empty State - shown when no entries for current week */}
+      {mealPlanEntries.length === 0 && !isLoadingMealPlan && (
         <div className="flex-1 flex flex-col items-center justify-center text-center opacity-50 space-y-4">
           <div className="w-16 h-16 rounded-full bg-bg-subtle flex items-center justify-center text-2xl">
             📅
