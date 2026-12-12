@@ -40,6 +40,8 @@ export default function MealPlanCalendar() {
   const {
     mealPlanEntries,
     isLoadingMealPlan,
+    mealPlanError,
+    setMealPlanError,
     currentWeekStart,
     navigateWeek,
     fetchMealPlan,
@@ -188,12 +190,14 @@ export default function MealPlanCalendar() {
                     <div key={dayIndex}>
                       <button
                         onClick={() => handleCellClick(dayIndex, mealType)}
+                        disabled={isLoadingMealPlan}
                         className={`w-full aspect-square relative p-2 bg-bg-subtle/50 border rounded-lg transition-all hover:border-primary/40 hover:bg-bg-subtle ${
                           entry ? "border-primary/30 bg-primary/5" : "border-border"
-                        }`}
+                        } ${isLoadingMealPlan ? "opacity-50 cursor-not-allowed" : ""}`}
                         aria-label={entry 
                           ? `${DAY_LABELS_FULL[dayIndex]} ${MEAL_TYPE_LABELS[mealType]}: ${entry.recipe_name}` 
                           : `Add ${MEAL_TYPE_LABELS[mealType].toLowerCase()} for ${DAY_LABELS_FULL[dayIndex]}`}
+                        aria-disabled={isLoadingMealPlan}
                       >
                         {entry ? (
                           <div className="h-full flex flex-col justify-between">
@@ -224,8 +228,30 @@ export default function MealPlanCalendar() {
         </div>
       </div>
 
+      {/* Error State - shown when fetch failed */}
+      {mealPlanError && !isLoadingMealPlan && (
+        <div className="flex-1 flex flex-col items-center justify-center text-center space-y-4">
+          <div className="w-16 h-16 rounded-full bg-red-500/10 flex items-center justify-center text-2xl">
+            ⚠️
+          </div>
+          <p className="font-medium text-text">Couldn&apos;t load meal plan</p>
+          <p className="text-sm text-text-muted max-w-xs">
+            {mealPlanError}
+          </p>
+          <button
+            onClick={() => {
+              setMealPlanError(null);
+              fetchMealPlan(currentWeekStart);
+            }}
+            className="px-4 py-2 bg-primary text-primary-foreground rounded-lg font-medium hover:bg-primary/90 transition-colors"
+          >
+            Retry
+          </button>
+        </div>
+      )}
+
       {/* Empty State - shown when no entries for current week */}
-      {mealPlanEntries.length === 0 && !isLoadingMealPlan && (
+      {mealPlanEntries.length === 0 && !isLoadingMealPlan && !mealPlanError && (
         <div className="flex-1 flex flex-col items-center justify-center text-center opacity-50 space-y-4">
           <div className="w-16 h-16 rounded-full bg-bg-subtle flex items-center justify-center text-2xl">
             📅

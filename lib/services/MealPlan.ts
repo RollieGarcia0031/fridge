@@ -106,10 +106,14 @@ export async function getMealPlan(
     // Unregister pending read
     unregisterPendingRead(key, generationAtStart);
     
-    // Only cache if no mutation occurred during the fetch
-    if (getGeneration(key) === generationAtStart) {
-      mealPlanCache.set(key, data.entries);
+    // If a mutation occurred during the fetch, the generation will have changed.
+    // Don't return stale data - throw to let caller handle retry.
+    if (getGeneration(key) !== generationAtStart) {
+      throw new Error("Meal plan data changed during fetch, please retry");
     }
+    
+    // Safe to cache and return
+    mealPlanCache.set(key, data.entries);
     
     return data.entries;
   } catch (error) {
@@ -167,16 +171,24 @@ export async function updateMealPlanEntry(
 
   if (!res.ok) throw new Error("Failed to update meal plan entry");
 
-  // We don't know the week from the response, so clear all cache for this user
+  const updatedEntry = (await res.json()).entry;
+  
+  // Invalidate cache for this user + week by incrementing generation
+  // Use the returned entry's week to target the specific cache key
   const userId = refreshToken.data.session.user.id;
-  for (const key of mealPlanCache.keys()) {
-    if (key.startsWith(`${userId}:`)) {
-      mealPlanCache.delete(key);
-      incrementGeneration(key);
+  const key = cacheKey(userId, updatedEntry.week_start_date);
+  mealPlanCache.delete(key);
+  incrementGeneration(key);
+  
+  // Also invalidate any pending reads for this key that haven't completed yet
+  const pending = pendingReads.get(key);
+  if (pending) {
+    for (const gen of pending) {
+      cacheGeneration.set(`${key}:pending:${gen}`, getGeneration(`${key}:pending:${gen}`) + 1);
     }
   }
 
-  return (await res.json()).entry;
+  return updatedEntry;
 }
 
 /**
@@ -197,12 +209,21 @@ export async function deleteMealPlanEntry(id: string): Promise<void> {
 
   if (!res.ok) throw new Error("Failed to delete meal plan entry");
 
-  // Clear cache for this user
+  // Invalidate cache for this user - we don't know the week from DELETE response,
+  // so invalidate all weeks for this user
   const userId = refreshToken.data.session.user.id;
   for (const key of mealPlanCache.keys()) {
     if (key.startsWith(`${userId}:`)) {
       mealPlanCache.delete(key);
       incrementGeneration(key);
+      
+      // Also invalidate any pending reads for this key
+      const pending = pendingReads.get(key);
+      if (pending) {
+        for (const gen of pending) {
+          cacheGeneration.set(`${key}:pending:${gen}`, getGeneration(`${key}:pending:${gen}`) + 1);
+        }
+      }
     }
   }
 }

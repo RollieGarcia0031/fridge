@@ -85,8 +85,8 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
 
       const resolvedWeekStart = entry?.week_start_date ?? weekStart;
       
-      // Normalize servings to integer (API requires integer)
-      const normalizedServings = Math.round(Math.max(1, Math.min(20, servings)));
+      // Normalize servings to integer (API requires positive integer)
+      const normalizedServings = Math.round(Math.max(1, servings));
       
       // Handle edit without recipe change first - skip recipe lookup entirely
       if (entry && !isChangingRecipe) {
@@ -203,6 +203,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
           <button
             onClick={isSaving ? () => {} : onClose}
             disabled={isSaving}
+            aria-label="Close meal dialog"
             className="p-2 -mr-2 text-text-muted hover:text-red-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <IoIosCloseCircleOutline className="text-3xl" />

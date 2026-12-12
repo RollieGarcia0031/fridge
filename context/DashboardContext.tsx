@@ -209,6 +209,12 @@ interface DashboardContextProps {
   setIsLoadingMealPlan: (isLoadingMealPlan: boolean) => void;
 
   /**
+   * error state for meal plan fetch - distinct from an empty meal plan
+   */
+  mealPlanError: string | null;
+  setMealPlanError: (error: string | null) => void;
+
+  /**
    * ISO date string (YYYY-MM-DD) of the current week's Monday
    */
   currentWeekStart: string;
@@ -437,6 +443,9 @@ export function DashboardProvider({children}:{
 
   // loading state for fetching the meal plan
   const [isLoadingMealPlan, setIsLoadingMealPlan] = useState(true);
+
+  // error state for meal plan fetch - distinct from an empty meal plan
+  const [mealPlanError, setMealPlanError] = useState<string | null>(null);
 
   // ISO date string (YYYY-MM-DD) of the current week's Monday
   const [currentWeekStart, setCurrentWeekStart] = useState<string>(() => getMondayISO());
@@ -706,6 +715,7 @@ export function DashboardProvider({children}:{
     
     try {
       setIsLoadingMealPlan(true);
+      setMealPlanError(null);
       const data = await getMealPlan(weekStart);
       
       // discard stale responses
@@ -719,7 +729,9 @@ export function DashboardProvider({children}:{
       if (weekStart !== currentWeekStart) return;
       
       console.error(error);
-      setMealPlanEntries([]);
+      setMealPlanError(error instanceof Error ? error.message : "Failed to load meal plan");
+      // Do NOT clear entries - keep the previous week's data or empty state
+      // so the user can retry without losing context
     } finally {
       if (requestId === mealPlanRequestIdRef.current) {
         setIsLoadingMealPlan(false);
@@ -852,6 +864,8 @@ export function DashboardProvider({children}:{
       setMealPlanEntries,
       isLoadingMealPlan,
       setIsLoadingMealPlan,
+      mealPlanError,
+      setMealPlanError,
       currentWeekStart,
       setCurrentWeekStart,
       fetchMealPlan,

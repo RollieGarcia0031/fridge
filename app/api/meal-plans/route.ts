@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createSupabaseServerClient as supabase } from "@/lib/supabase/server";
+import { createSupabaseServerClient, createSupabaseClientWithToken } from "@/lib/supabase/server";
 import { z } from "zod";
 
 const VALID_MEAL_TYPES = ["breakfast", "lunch", "dinner", "snack"] as const;
@@ -65,7 +65,7 @@ export async function GET(req: Request) {
     const {
       data: { user },
       error,
-    } = await (await supabase()).auth.getUser(token);
+    } = await (await createSupabaseServerClient()).auth.getUser(token);
 
     if (error || !user?.id)
       return new NextResponse("user not found", { status: 401 });
@@ -81,7 +81,9 @@ export async function GET(req: Request) {
       throw new NextResponse(JSON.stringify({ error: "Invalid week_start" }), { status: 400 });
     }
 
-    const { data, error: queryError } = await (await supabase())
+    // Use token-authenticated client for DB operations
+    const tokenClient = createSupabaseClientWithToken(token);
+    const { data, error: queryError } = await tokenClient
       .from("meal_plans")
       .select("*")
       .eq("user_id", user.id)
@@ -113,7 +115,7 @@ export async function POST(req: Request) {
     const {
       data: { user },
       error,
-    } = await (await supabase()).auth.getUser(token);
+    } = await (await createSupabaseServerClient()).auth.getUser(token);
     if (error || !user?.id) return new NextResponse(null, { status: 401 });
 
     let body: unknown;
@@ -128,7 +130,9 @@ export async function POST(req: Request) {
 
     const validated = validateRequest(postBodySchema, body);
 
-    const { data, error: upsertError } = await (await supabase())
+    // Use token-authenticated client for DB operations
+    const tokenClient = createSupabaseClientWithToken(token);
+    const { data, error: upsertError } = await tokenClient
       .from("meal_plans")
       .upsert(
         {
@@ -169,7 +173,7 @@ export async function PATCH(req: Request) {
     const {
       data: { user },
       error,
-    } = await (await supabase()).auth.getUser(token);
+    } = await (await createSupabaseServerClient()).auth.getUser(token);
     if (error || !user?.id) return new NextResponse(null, { status: 401 });
 
     let body: unknown;
@@ -184,7 +188,9 @@ export async function PATCH(req: Request) {
 
     const validated = validateRequest(patchBodySchema, body);
 
-    const { data, error: updateError } = await (await supabase())
+    // Use token-authenticated client for DB operations
+    const tokenClient = createSupabaseClientWithToken(token);
+    const { data, error: updateError } = await tokenClient
       .from("meal_plans")
       .update({
         ...(validated.servings !== undefined && { servings: validated.servings }),
@@ -227,7 +233,7 @@ export async function DELETE(req: Request) {
     const {
       data: { user },
       error,
-    } = await (await supabase()).auth.getUser(token);
+    } = await (await createSupabaseServerClient()).auth.getUser(token);
     if (error || !user?.id) return new NextResponse(null, { status: 401 });
 
     let body: unknown;
@@ -242,7 +248,9 @@ export async function DELETE(req: Request) {
 
     const validated = validateRequest(deleteBodySchema, body);
 
-    const { error: deleteError } = await (await supabase())
+    // Use token-authenticated client for DB operations
+    const tokenClient = createSupabaseClientWithToken(token);
+    const { error: deleteError } = await tokenClient
       .from("meal_plans")
       .delete()
       .eq("id", validated.id)
