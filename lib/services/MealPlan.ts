@@ -210,14 +210,21 @@ export async function deleteMealPlanEntry(id: string): Promise<void> {
   if (!res.ok) throw new Error("Failed to delete meal plan entry");
 
   // Invalidate cache for this user - we don't know the week from DELETE response,
-  // so invalidate all weeks for this user
+  // so invalidate all weeks for this user (both cached and pending-read weeks)
   const userId = refreshToken.data.session.user.id;
+  const userPrefix = `${userId}:`;
+
+  // Invalidate cached weeks
   for (const key of mealPlanCache.keys()) {
-    if (key.startsWith(`${userId}:`)) {
+    if (key.startsWith(userPrefix)) {
       mealPlanCache.delete(key);
       incrementGeneration(key);
-      
-      // Also invalidate any pending reads for this key
+    }
+  }
+
+  // Invalidate pending reads for uncached weeks (keys in pendingReads but not in mealPlanCache)
+  for (const key of pendingReads.keys()) {
+    if (key.startsWith(userPrefix)) {
       const pending = pendingReads.get(key);
       if (pending) {
         for (const gen of pending) {
