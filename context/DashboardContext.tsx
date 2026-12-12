@@ -435,7 +435,7 @@ export function DashboardProvider({children}:{
   const [mealPlanEntries, setMealPlanEntries] = useState<MealPlanEntry[]>([]);
 
   // loading state for fetching the meal plan
-  const [isLoadingMealPlan, setIsLoadingMealPlan] = useState(false);
+  const [isLoadingMealPlan, setIsLoadingMealPlan] = useState(true);
 
   // ISO date string (YYYY-MM-DD) of the current week's Monday
   const [currentWeekStart, setCurrentWeekStart] = useState<string>(() => {
