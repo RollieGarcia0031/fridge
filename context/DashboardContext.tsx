@@ -8,7 +8,8 @@ import {
 import { getRecommendedMeals, MealFilters } from '@/lib/services/Meal';
 import { getPresets, savePreset, deletePreset } from '@/lib/services/Presets';
 import { getPreferences, savePreferences as persistPreferences } from '@/lib/services/Preferences';
-import { getMealPlan, upsertMealPlanEntry, updateMealPlanEntry as updateMealPlanEntryApi, deleteMealPlanEntry as deleteMealPlanEntryApi } from '@/lib/services/MealPlan';
+import { getMealPlan, upsertMealPlanEntry, updateMealPlanEntry as updateMealPlanEntryApi, deleteMealPlanEntry as deleteMealPlanEntryApi, clearMealPlanCache } from '@/lib/services/MealPlan';
+import { getSupabaseClient } from '@/lib/supabase/client';
 import { MealPlanEntry } from '@/types/MealPlan';
 import { addWeeksISO, getMondayISO } from '@/lib/date';
 
@@ -453,6 +454,8 @@ export function DashboardProvider({children}:{
   // request-id ref for stale-response guard (like refreshRecommendedRecipes)
   const mealPlanRequestIdRef = useRef(0);
 
+  // track current user ID to detect account changes without remount
+  const currentUserIdRef = useRef<string | null>(null);
 
   /**
    * reload the state for suggested recipes
@@ -738,6 +741,30 @@ export function DashboardProvider({children}:{
       }
     }
   }, [currentWeekStart]);
+
+  /**
+   * Watch for auth state changes (user login/logout/switch) and clear meal plan cache/entries
+   * to prevent account A's data from leaking into account B's calendar.
+   */
+  useEffect(() => {
+    const supabase = getSupabaseClient();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event: string, session: { user?: { id: string } } | null) => {
+      const newUserId = session?.user?.id ?? null;
+      if (currentUserIdRef.current !== newUserId) {
+        // User changed (or logged out) - clear meal plan state
+        currentUserIdRef.current = newUserId;
+        clearMealPlanCache();
+        setMealPlanEntries([]);
+        setMealPlanError(null);
+        setIsLoadingMealPlan(true);
+        // Trigger refetch for new user (if logged in)
+        if (newUserId) {
+          fetchMealPlan(currentWeekStart);
+        }
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, [currentWeekStart, fetchMealPlan]);
 
   /**
    * add a new meal plan entry
