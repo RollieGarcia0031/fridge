@@ -1,5 +1,3 @@
-import { Recipe } from "./Recipe";
-
 export interface MealPlanEntry {
   id: string;
   week_start_date: string;      // ISO date (YYYY-MM-DD) of week's Monday
@@ -7,7 +5,7 @@ export interface MealPlanEntry {
   meal_type: 'breakfast' | 'lunch' | 'dinner' | 'snack';
   recipe_id: string | null;
   recipe_name: string;
-  recipe_json: Recipe;          // reuse existing Recipe type from Recipe.d.ts
+  recipe_json: Recipe;          // uses ambient Recipe type from Recipe.d.ts
   servings: number;
   notes: string | null;
   created_at: string;

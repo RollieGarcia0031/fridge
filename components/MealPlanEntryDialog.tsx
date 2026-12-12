@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { IoIosCloseCircleOutline } from "react-icons/io";
 import { Oval } from "react-loader-spinner";
 import { toast } from "react-toastify";
@@ -37,12 +37,21 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
     deleteMealPlanEntry
   } = useDashboardContext()!;
 
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const [savedRecipes, setSavedRecipes] = useState<SavedRecipe[]>([]);
   const [isLoadingRecipes, setIsLoadingRecipes] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(entry?.recipe_id ?? null);
   const [servings, setServings] = useState(entry?.servings ?? 1);
   const [notes, setNotes] = useState(entry?.notes ?? "");
+
+  // Open dialog modally when it mounts
+  useEffect(() => {
+    dialogRef.current?.showModal();
+    return () => {
+      dialogRef.current?.close();
+    };
+  }, []);
 
   // Load saved recipes on mount
   useEffect(() => {
@@ -147,26 +156,40 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
   const handleDelete = async () => {
     if (!entry) return;
     try {
+      setIsSaving(true);
       await deleteMealPlanEntry(entry.id);
       toast.success("Meal removed from plan");
       onClose();
     } catch (error) {
       console.error(error);
       toast.error("Failed to delete meal plan entry");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  // Handle native cancellation (Escape key) - prevent closing while saving
+  const handleCancel = (e: React.SyntheticEvent<HTMLDialogElement>) => {
+    if (isSaving) {
+      e.preventDefault();
+    } else {
+      onClose();
     }
   };
 
   return (
     <dialog
+      ref={dialogRef}
       className="m-0 bg-transparent p-0 w-full max-w-xl"
-      open
+      onCancel={handleCancel}
+      aria-labelledby="dialog-title"
     >
       <div className="fixed inset-0 bg-black/60 z-[-1]" onClick={isSaving ? () => {} : onClose} />
       <div className="card m-4 sm:m-auto p-6 bg-bg-card shadow-2xl border-white/10 max-h-[90dvh] flex flex-col gap-6 overflow-hidden">
         {/* Header */}
         <div className="flex items-start justify-between">
           <div className="space-y-1">
-            <h2 className="flex items-center gap-3">
+            <h2 id="dialog-title" className="flex items-center gap-3">
               <span className="w-1.5 h-6 bg-accent rounded-full" />
               {entry ? "Edit Meal" : "Add Meal"}
             </h2>
@@ -251,10 +274,11 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
 
           {/* Servings */}
           <div className="space-y-2">
-            <label className="text-[10px] font-bold uppercase tracking-widest text-text-muted block">
+            <label htmlFor="meal-servings" className="text-[10px] font-bold uppercase tracking-widest text-text-muted block">
               Servings
             </label>
             <input
+              id="meal-servings"
               type="number"
               min={1}
               max={20}
@@ -266,10 +290,11 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
 
           {/* Notes */}
           <div className="space-y-2">
-            <label className="text-[10px] font-bold uppercase tracking-widest text-text-muted block">
+            <label htmlFor="meal-notes" className="text-[10px] font-bold uppercase tracking-widest text-text-muted block">
               Notes (optional)
             </label>
             <textarea
+              id="meal-notes"
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g., prep night before, double batch for leftovers..."

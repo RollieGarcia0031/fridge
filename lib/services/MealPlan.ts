@@ -3,9 +3,19 @@ import { MealPlanEntry } from "@/types/MealPlan";
 
 // Module-level cache keyed by userId + week_start_date to prevent cross-user leaks
 const mealPlanCache = new Map<string, MealPlanEntry[]>();
+// Mutation generation counter per user/week - incremented on each upsert/update/delete
+const cacheGeneration = new Map<string, number>();
 
 function cacheKey(userId: string, weekStart: string): string {
   return `${userId}:${weekStart}`;
+}
+
+function getGeneration(key: string): number {
+  return cacheGeneration.get(key) ?? 0;
+}
+
+function incrementGeneration(key: string): void {
+  cacheGeneration.set(key, getGeneration(key) + 1);
 }
 
 /**
@@ -14,6 +24,7 @@ function cacheKey(userId: string, weekStart: string): string {
  */
 export function clearMealPlanCache() {
   mealPlanCache.clear();
+  cacheGeneration.clear();
 }
 
 /**
@@ -31,9 +42,14 @@ export async function getMealPlan(
   if (!userId) throw new Error("No authenticated user");
 
   const key = cacheKey(userId, weekStart);
+  
+  // Return cached data if available and not forced refresh
   if (!forceRefresh && mealPlanCache.has(key)) {
     return mealPlanCache.get(key)!;
   }
+
+  // Capture generation before fetch to detect mutations during request
+  const generationAtStart = getGeneration(key);
 
   const res = await fetch(`/api/meal-plans?week_start=${weekStart}`, {
     method: "GET",
@@ -45,7 +61,12 @@ export async function getMealPlan(
   if (!res.ok) throw new Error("Failed to fetch meal plan");
 
   const data = await res.json();
-  mealPlanCache.set(key, data.entries);
+  
+  // Only cache if no mutation occurred during the fetch
+  if (getGeneration(key) === generationAtStart) {
+    mealPlanCache.set(key, data.entries);
+  }
+  
   return data.entries;
 }
 
@@ -67,9 +88,11 @@ export async function upsertMealPlanEntry(entry: Omit<MealPlanEntry, "id" | "cre
 
   if (!res.ok) throw new Error("Failed to save meal plan entry");
 
-  // Invalidate cache for this user + week
+  // Invalidate cache for this user + week by incrementing generation
   const userId = refreshToken.data.session.user.id;
-  mealPlanCache.delete(cacheKey(userId, entry.week_start_date));
+  const key = cacheKey(userId, entry.week_start_date);
+  mealPlanCache.delete(key);
+  incrementGeneration(key);
 
   return (await res.json()).entry;
 }
@@ -100,6 +123,7 @@ export async function updateMealPlanEntry(
   for (const key of mealPlanCache.keys()) {
     if (key.startsWith(`${userId}:`)) {
       mealPlanCache.delete(key);
+      incrementGeneration(key);
     }
   }
 
@@ -129,6 +153,7 @@ export async function deleteMealPlanEntry(id: string): Promise<void> {
   for (const key of mealPlanCache.keys()) {
     if (key.startsWith(`${userId}:`)) {
       mealPlanCache.delete(key);
+      incrementGeneration(key);
     }
   }
 }
