@@ -1,6 +1,6 @@
 # TODO 
 
-Analysis date: 2026-08-16. Everything below maps to `plan.txt`. Items already implemented are noted as done; the rest are actionable tasks. Trust `app/api/*/route.ts` sources over `app/api/README.md` (stale).
+Analysis date: 2026-12-12. Everything below maps to `plan.txt`. Items already implemented are noted as done; the rest are actionable tasks. Trust `app/api/*/route.ts` sources over `app/api/README.md` (stale).
 
 ## Input options (plan: optional inputs)
 
@@ -34,16 +34,16 @@ Analysis date: 2026-08-16. Everything below maps to `plan.txt`. Items already im
 - [x] Optional: add an explicit mode switch UI (Fridge / Market) to satisfy the plan wording. If added, fridge mode = existing behavior.
 
 ### 7. Market mode (AI real-time suggestions while adding to cart)
-- [X] New behavior: as the user adds ingredients to the queue, the app should suggest dishes in real time (debounced ~500ms after each addition).
-- [X] Implement: reuse `refreshRecommendedRecipes` (or `generateRecipeFlow`) but auto-fire when `ingredientsToAdd` changes while in market mode. Debounce in the component or context.
-- [X] UI: a toggle to enable market mode; a live suggestion panel (can reuse `SuggestedDialog` content or an inline list) updating on each queued item.
+- [x] New behavior: as the user adds ingredients to the queue, the app should suggest dishes in real time (debounced ~500ms after each addition).
+- [x] Implement: reuse `refreshRecommendedRecipes` (or `generateRecipeFlow`) but auto-fire when `ingredientsToAdd` changes while in market mode. Debounce in the component or context.
+- [x] UI: a toggle to enable market mode; a live suggestion panel (can reuse `SuggestedDialog` content or an inline list) updating on each queued item.
 
 ## Dish generation (plan: main feature)
 
 ### 8. Instant generation (one-click straight to a dish)
-- [X] Add a "Generate now" button that calls the meal-ideas flow and immediately navigates to `/recipe` with the first result (or picks a random one).
-- [X] Reuse `sessionStorage` handoff already used by `components/SuggestedDialog.tsx` → `/recipe`.
-- [X] Note: full recipe (`getFullRecipeFlow`) is only generated on the `/recipe` page; instant generation should just push a chosen suggestion through the same path.
+- [x] Add a "Generate now" button that calls the meal-ideas flow and immediately navigates to `/recipe` with the first result (or picks a random one).
+- [x] Reuse `sessionStorage` handoff already used by `components/SuggestedDialog.tsx` → `/recipe`.
+- [x] Note: full recipe (`getFullRecipeFlow`) is only generated on the `/recipe` page; instant generation should just push a chosen suggestion through the same path.
 
 ### 9. Show list of suggestions
 - [x] `SuggestedDialog.tsx` + `refreshRecommendedRecipes()` cover this. No change required (but see #1–#3 for filter support).
@@ -62,13 +62,13 @@ Analysis date: 2026-08-16. Everything below maps to `plan.txt`. Items already im
 
 ### 11. Customize fridge inventory (quantity / expiry)
 - [x] DB already has `user_ingredients.quantity` and `expires_at` (`supabase/migrations/20260316125504_remote_schema.sql`); the API returns `quantity`, but the UI never edits or shows them.
-- [ ] Add editable quantity + expiry date to `app/page.tsx` `OwnedIngredientsPane` (and/or the add flow). Update `POST /api/ingredients/user` to accept `quantity`/`expires_at` per id if set (currently accepts only `{ ids: string[] }`). Update `components/` as needed.
+- [x] Add editable quantity + expiry date to `app/page.tsx` `OwnedIngredientsPane` (and/or the add flow). Update `POST /api/ingredients/user` to accept `quantity`/`expires_at` per id if set (currently accepts only `{ ids: string[] }`). Update `components/` as needed.
 
 ### 12. Presets of fridge inventory
-- [ ] New DB table (new forward-only migration under `supabase/migrations/`): e.g. `public.fridge_presets (id, user_id, name, ingredients uuid[] or a join table, created_at)` with owner-only RLS. Then `supabase db reset` + `supabase db push`.
-- [ ] New API routes: `GET/POST/DELETE /api/presets` (Bearer-auth like `/api/ingredients/user`).
-- [ ] UI in `app/page.tsx`: "Save as preset", preset list, apply preset (adds all its ingredients to inventory), delete preset.
-- [ ] `lib/services/` service + `DashboardContext` state for presets.
+- [x] New DB table (new forward-only migration under `supabase/migrations/`): e.g. `public.fridge_presets (id, user_id, name, ingredients uuid[] or a join table, created_at)` with owner-only RLS. Then `supabase db reset` + `supabase db push`.
+- [x] New API routes: `GET/POST/DELETE /api/presets` (Bearer-auth like `/api/ingredients/user`).
+- [x] UI in `app/page.tsx`: "Save as preset", preset list, apply preset (adds all its ingredients to inventory), delete preset.
+- [x] `lib/services/` service + `DashboardContext` state for presets.
 
 ### 14. Quantity support in POST /api/ingredients/user
 - [x] Update `POST /api/ingredients/user` to accept an array of objects `{ id: string, quantity?: number, expires_at?: string }` instead of just `{ ids: string[] }`.
@@ -118,16 +118,16 @@ Analysis date: 2026-08-16. Everything below maps to `plan.txt`. Items already im
 - [x] 4. Autocomplete typing
 - [x] 5. Indicate if ingredient is already taken
 - [x] 6. Fridge mode
-- [ ] 7. Market mode
-- [ ] 8. Instant generation
+- [x] 7. Market mode
+- [x] 8. Instant generation
 - [x] 9. Show list of suggestions
 - [x] 10. Recommended tutorial (video)
-- [ ] 11. Customize fridge inventory (quantity / expiry)
-- [ ] 12. Presets of fridge inventory
+- [x] 11. Customize fridge inventory (quantity / expiry)
+- [x] 12. Presets of fridge inventory
 - [x] 13. Recipe page missing fields from AI output
 - [x] 14. Quantity support in POST /api/ingredients/user
 - [x] 15. Recipe saving / favorites
-- [ ] 16. Dietary restrictions / preferences
+- [x] 16. Dietary restrictions / preferences
 - [ ] 17. Meal planning calendar
 - [ ] 18. Shopping list generation
 - [x] 19. Dark/light mode toggle
@@ -185,4 +185,4 @@ Analysis date: 2026-08-16. Everything below maps to `plan.txt`. Items already im
 
 ---
 
-**Total: 19 items. 19 → done first (CSS). 13 → done second (render existing data). Then filters, then persistence, then planning.**
+**Total: 19 items. 17 done, 2 remaining (#17 Meal planning calendar, #18 Shopping list generation).**
