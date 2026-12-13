@@ -79,7 +79,14 @@ export default function MealPlanCalendar() {
   };
 
   const handleCellClick = (dayOfWeek: number, mealType: string) => {
+    // Don't allow editing when meal plan failed to load or is loading - prevents
+    // overwriting unloaded meals with upserts to the same week/day/meal key
+    if (mealPlanError || isLoadingMealPlan) return;
+    
     const entry = getEntry(dayOfWeek, mealType);
+    // Extra guard: ensure entry belongs to current week (should always pass due to getEntry filter)
+    if (entry && entry.week_start_date !== currentWeekStart) return;
+    
     setDialogState({
       open: true,
       dayOfWeek: (dayOfWeek + 1) % 7, // Convert back to 0=Sun for storage
@@ -190,14 +197,14 @@ export default function MealPlanCalendar() {
                     <div key={dayIndex}>
                       <button
                         onClick={() => handleCellClick(dayIndex, mealType)}
-                        disabled={isLoadingMealPlan}
+                        disabled={isLoadingMealPlan || !!mealPlanError}
                         className={`w-full aspect-square relative p-2 bg-bg-subtle/50 border rounded-lg transition-all hover:border-primary/40 hover:bg-bg-subtle ${
                           entry ? "border-primary/30 bg-primary/5" : "border-border"
-                        } ${isLoadingMealPlan ? "opacity-50 cursor-not-allowed" : ""}`}
+                        } ${isLoadingMealPlan || !!mealPlanError ? "opacity-50 cursor-not-allowed" : ""}`}
                         aria-label={entry 
                           ? `${DAY_LABELS_FULL[dayIndex]} ${MEAL_TYPE_LABELS[mealType]}: ${entry.recipe_name}` 
                           : `Add ${MEAL_TYPE_LABELS[mealType].toLowerCase()} for ${DAY_LABELS_FULL[dayIndex]}`}
-                        aria-disabled={isLoadingMealPlan}
+                        aria-disabled={isLoadingMealPlan || !!mealPlanError}
                       >
                         {entry ? (
                           <div className="h-full flex flex-col justify-between">

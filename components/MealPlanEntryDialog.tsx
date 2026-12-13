@@ -40,6 +40,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [savedRecipes, setSavedRecipes] = useState<SavedRecipe[]>([]);
   const [isLoadingRecipes, setIsLoadingRecipes] = useState(false);
+  const [recipesError, setRecipesError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(entry?.recipe_id ?? null);
   const [servings, setServings] = useState(entry?.servings ?? 1);
@@ -57,17 +58,36 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
   useEffect(() => {
     async function loadRecipes() {
       setIsLoadingRecipes(true);
+      setRecipesError(null);
       try {
         const data = await getSavedRecipes();
         setSavedRecipes(data);
       } catch (error) {
         console.error(error);
+        setRecipesError(error instanceof Error ? error.message : "Failed to load recipes");
       } finally {
         setIsLoadingRecipes(false);
       }
     }
     loadRecipes();
   }, []);
+
+  const handleRetryRecipes = () => {
+    async function loadRecipes() {
+      setIsLoadingRecipes(true);
+      setRecipesError(null);
+      try {
+        const data = await getSavedRecipes();
+        setSavedRecipes(data);
+      } catch (error) {
+        console.error(error);
+        setRecipesError(error instanceof Error ? error.message : "Failed to load recipes");
+      } finally {
+        setIsLoadingRecipes(false);
+      }
+    }
+    loadRecipes();
+  };
 
   const handleSave = async () => {
     // For new entries, a recipe must be selected
@@ -224,7 +244,12 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
                 type="button"
                 onClick={() => setSelectedRecipeId("generate")}
                 disabled={isSaving}
-                className="w-full flex items-center gap-3 p-3 bg-primary/10 border border-primary/30 rounded-lg hover:bg-primary/20 transition-colors text-left disabled:opacity-50 disabled:cursor-not-allowed"
+                aria-pressed={selectedRecipeId === "generate"}
+                className={`w-full flex items-center gap-3 p-3 rounded-lg transition-colors text-left disabled:opacity-50 disabled:cursor-not-allowed ${
+                  selectedRecipeId === "generate"
+                    ? "bg-primary/5 border-primary"
+                    : "bg-primary/10 border-primary/30 hover:bg-primary/20"
+                }`}
               >
                 <div className="w-8 h-8 rounded-lg bg-primary/20 flex items-center justify-center text-primary shrink-0">
                   ⚡
@@ -239,6 +264,19 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
               {isLoadingRecipes ? (
                 <div className="flex items-center justify-center py-4">
                   <Oval visible height="24" width="24" color="var(--primary)" />
+                </div>
+              ) : recipesError ? (
+                <div className="text-center py-4 space-y-2">
+                  <p className="text-text-muted text-sm">
+                    Failed to load saved recipes: {recipesError}
+                  </p>
+                  <button
+                    onClick={handleRetryRecipes}
+                    disabled={isSaving}
+                    className="px-4 py-2 bg-primary text-primary-foreground rounded-lg font-medium hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    Retry
+                  </button>
                 </div>
               ) : savedRecipes.length === 0 ? (
                 <p className="text-text-muted text-sm text-center py-4">
@@ -306,6 +344,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
               onChange={(e) => setNotes(e.target.value)}
               placeholder="e.g., prep night before, double batch for leftovers..."
               rows={3}
+              maxLength={2000}
               disabled={isSaving}
               className="w-full h-24 px-3 py-2 text-sm bg-bg-subtle border border-border rounded-lg focus:border-primary focus:outline-none resize-none disabled:opacity-50 disabled:cursor-not-allowed"
             />

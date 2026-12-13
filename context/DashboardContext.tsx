@@ -456,6 +456,8 @@ export function DashboardProvider({children}:{
 
   // track current user ID to detect account changes without remount
   const currentUserIdRef = useRef<string | null>(null);
+  // account epoch increments on each user change to invalidate pending reads/mutations
+  const accountEpochRef = useRef(0);
 
   /**
    * reload the state for suggested recipes
@@ -715,6 +717,8 @@ export function DashboardProvider({children}:{
    */
   const fetchMealPlan = useCallback(async (weekStart: string) => {
     const requestId = ++mealPlanRequestIdRef.current;
+    // Capture account epoch at start to invalidate if user changes during fetch
+    const epochAtStart = accountEpochRef.current;
     
     try {
       setIsLoadingMealPlan(true);
@@ -724,12 +728,16 @@ export function DashboardProvider({children}:{
       // discard stale responses
       if (requestId !== mealPlanRequestIdRef.current) return;
       if (weekStart !== currentWeekStart) return;
+      // Check account epoch - discard if user changed during fetch
+      if (epochAtStart !== accountEpochRef.current) return;
       
       setMealPlanEntries(data);
     } catch (error){
       // discard stale errors
       if (requestId !== mealPlanRequestIdRef.current) return;
       if (weekStart !== currentWeekStart) return;
+      // Check account epoch - discard if user changed during fetch
+      if (epochAtStart !== accountEpochRef.current) return;
       
       console.error(error);
       setMealPlanError(error instanceof Error ? error.message : "Failed to load meal plan");
@@ -745,6 +753,7 @@ export function DashboardProvider({children}:{
   /**
    * Watch for auth state changes (user login/logout/switch) and clear meal plan cache/entries
    * to prevent account A's data from leaking into account B's calendar.
+   * Increment account epoch to invalidate pending reads and mutations from the old account.
    */
   useEffect(() => {
     const supabase = getSupabaseClient();
@@ -753,13 +762,18 @@ export function DashboardProvider({children}:{
       if (currentUserIdRef.current !== newUserId) {
         // User changed (or logged out) - clear meal plan state
         currentUserIdRef.current = newUserId;
+        // Increment epoch to invalidate any pending GETs or mutations from old account
+        accountEpochRef.current += 1;
         clearMealPlanCache();
         setMealPlanEntries([]);
         setMealPlanError(null);
-        setIsLoadingMealPlan(true);
         // Trigger refetch for new user (if logged in)
         if (newUserId) {
+          setIsLoadingMealPlan(true);
           fetchMealPlan(currentWeekStart);
+        } else {
+          // Logout: no fetch follows, so don't leave loading state stuck true
+          setIsLoadingMealPlan(false);
         }
       }
     });
@@ -770,8 +784,12 @@ export function DashboardProvider({children}:{
    * add a new meal plan entry
    */
   async function addMealPlanEntry(entry: Omit<MealPlanEntry, 'id' | 'created_at' | 'updated_at'>){
+    // Capture account epoch before mutation to detect account changes during save
+    const epochAtStart = accountEpochRef.current;
     try {
       const saved = await upsertMealPlanEntry(entry);
+      // Skip applying if account changed during the request
+      if (epochAtStart !== accountEpochRef.current) return;
       setMealPlanEntries(prev => {
         // upsert on unique key (user_id, week_start_date, day_of_week, meal_type)
         const existingIndex = prev.findIndex(e => 
