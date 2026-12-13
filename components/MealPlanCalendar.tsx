@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { IoChevronBack, IoChevronForward, IoCalendarOutline, IoAddCircleOutline } from "react-icons/io5";
 import { TailSpin } from "react-loader-spinner";
 import { AnimatePresence } from "framer-motion";
@@ -54,17 +54,32 @@ export default function MealPlanCalendar() {
     mealType: string;
     entry: MealPlanEntry | null;
     weekStart: string;
+    instanceId: number;
   }>({
     open: false,
     dayOfWeek: 0,
     mealType: "breakfast",
     entry: null,
     weekStart: "",
+    instanceId: 0,
   });
+
+  // Track which week fetch is current using request ID pattern to prevent race conditions
+  const fetchRequestIdRef = useRef(0);
+  const isCurrentWeekLoadingRef = useRef(false);
+  // Incrementing counter for dialog instance identity
+  const dialogInstanceIdRef = useRef(0);
 
   // Fetch meal plan when week changes
   useEffect(() => {
-    fetchMealPlan(currentWeekStart);
+    const requestId = ++fetchRequestIdRef.current;
+    isCurrentWeekLoadingRef.current = true;
+    fetchMealPlan(currentWeekStart).finally(() => {
+      // Only clear if this is still the latest request
+      if (requestId === fetchRequestIdRef.current) {
+        isCurrentWeekLoadingRef.current = false;
+      }
+    });
   }, [currentWeekStart, fetchMealPlan]);
 
   // Helper to find entry for a specific day/meal
@@ -81,23 +96,32 @@ export default function MealPlanCalendar() {
   const handleCellClick = (dayOfWeek: number, mealType: string) => {
     // Don't allow editing when meal plan failed to load or is loading - prevents
     // overwriting unloaded meals with upserts to the same week/day/meal key
-    if (mealPlanError || isLoadingMealPlan) return;
+    // Also check isCurrentWeekLoadingRef to prevent race condition during week navigation
+    if (mealPlanError || isLoadingMealPlan || isCurrentWeekLoadingRef.current) return;
     
     const entry = getEntry(dayOfWeek, mealType);
     // Extra guard: ensure entry belongs to current week (should always pass due to getEntry filter)
     if (entry && entry.week_start_date !== currentWeekStart) return;
     
+    const instanceId = ++dialogInstanceIdRef.current;
     setDialogState({
       open: true,
       dayOfWeek: (dayOfWeek + 1) % 7, // Convert back to 0=Sun for storage
       mealType,
       entry: entry ?? null,
       weekStart: currentWeekStart, // Capture current week to prevent save-to-wrong-week
+      instanceId,
     });
   };
 
-  const handleDialogClose = () => {
-    setDialogState({ open: false, dayOfWeek: 0, mealType: "breakfast", entry: null, weekStart: "" });
+  const handleDialogClose = (requestingInstanceId?: number) => {
+    setDialogState(prev => {
+      // Only close if the requesting instance matches the active dialog
+      if (requestingInstanceId !== undefined && prev.instanceId !== requestingInstanceId) {
+        return prev;
+      }
+      return { open: false, dayOfWeek: 0, mealType: "breakfast", entry: null, weekStart: "", instanceId: 0 };
+    });
   };
 
   return (
@@ -279,6 +303,7 @@ export default function MealPlanCalendar() {
             entry={dialogState.entry}
             weekStart={dialogState.weekStart}
             onClose={handleDialogClose}
+            instanceId={dialogState.instanceId}
           />
         )}
       </AnimatePresence>

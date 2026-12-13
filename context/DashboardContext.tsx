@@ -126,7 +126,7 @@ interface DashboardContextProps {
    * instantly generate a single recipe suggestion (respecting active filters)
    * and return it so the caller can hand it off to the /recipe page
    */
-  generateRecipeNow: () => Promise<Recipe | null>;
+  generateRecipeNow: () => Promise<{ recipe: Recipe | null; generationEpoch: number }>;
 
   /**
    * state for loading while instantly generating a recipe
@@ -228,8 +228,10 @@ interface DashboardContextProps {
 
   /**
    * add a new meal plan entry
+   * @param entry - The meal plan entry to add
+   * @param generationEpoch - Optional epoch captured at recipe generation time to prevent cross-account submission
    */
-  addMealPlanEntry: (entry: Omit<MealPlanEntry, 'id' | 'created_at' | 'updated_at'>) => Promise<void>;
+  addMealPlanEntry: (entry: Omit<MealPlanEntry, 'id' | 'created_at' | 'updated_at'>, generationEpoch?: number) => Promise<void>;
 
   /**
    * update an existing meal plan entry (servings/notes)
@@ -250,6 +252,11 @@ interface DashboardContextProps {
    * navigate to current week (today)
    */
   goToCurrentWeek: () => void;
+
+  /**
+   * Current account epoch - increments on auth change to invalidate stale async operations
+   */
+  accountEpoch: number;
 }
 
 export const DashboardContext = createContext<DashboardContextProps | undefined>(undefined!);
@@ -459,6 +466,17 @@ export function DashboardProvider({children}:{
   // account epoch increments on each user change to invalidate pending reads/mutations
   const accountEpochRef = useRef(0);
 
+  // track pending mutations to prevent week changes during mutations and distinguish recovery reads
+  // Stores recovery request ID -> { weekStart, requestId } to prevent older reads from clearing newer ones
+  const pendingMutationRef = useRef<Map<number, { weekStart: string; requestId: number }>>(new Map());
+
+  // Ref for currentWeekStart to allow stale requests to check against latest week
+  const currentWeekStartRef = useRef(currentWeekStart);
+  // Keep ref in sync with state
+  useEffect(() => {
+    currentWeekStartRef.current = currentWeekStart;
+  }, [currentWeekStart]);
+
   /**
    * reload the state for suggested recipes
    */
@@ -524,9 +542,12 @@ export function DashboardProvider({children}:{
    * instantly generate a single recipe suggestion, respecting the active
    * filters, and return the first result (or null) for the caller to hand
    * off to the /recipe page. Does not mutate the suggestion list.
+   * Returns both the recipe and the account epoch at generation time to prevent cross-account submission.
    */
-  async function generateRecipeNow(): Promise<Recipe | null> {
+  async function generateRecipeNow(): Promise<{ recipe: Recipe | null; generationEpoch: number }> {
     const requestId = ++latestInstantRequestIdRef.current;
+    // Capture epoch at generation start
+    const generationEpoch = accountEpochRef.current;
 
     try {
       setIsGeneratingNow(true);
@@ -557,22 +578,22 @@ export function DashboardProvider({children}:{
       const data = await getRecommendedMeals(hasFilters ? filters : undefined);
 
       // a newer instant-generation request is in flight; let it own the result
-      if (requestId !== latestInstantRequestIdRef.current) return null;
+      if (requestId !== latestInstantRequestIdRef.current) return { recipe: null, generationEpoch };
       // a filter changed while this request was pending; discard the stale result
-      if (requestedDishType !== dishTypeRef.current) return null;
-      if (requestedPriority !== nutrientPriorityRef.current) return null;
-      if (requestedAllowSuggested !== allowSuggestedIngredientsRef.current) return null;
-      if (JSON.stringify(requestedDietaryRestrictions) !== JSON.stringify(dietaryRestrictionsRef.current)) return null;
+      if (requestedDishType !== dishTypeRef.current) return { recipe: null, generationEpoch };
+      if (requestedPriority !== nutrientPriorityRef.current) return { recipe: null, generationEpoch };
+      if (requestedAllowSuggested !== allowSuggestedIngredientsRef.current) return { recipe: null, generationEpoch };
+      if (JSON.stringify(requestedDietaryRestrictions) !== JSON.stringify(dietaryRestrictionsRef.current)) return { recipe: null, generationEpoch };
       // the market-mode queue changed while this request was pending
       if (
         marketModeRef.current &&
         JSON.stringify(requestedQueuedIds) !== JSON.stringify(queuedIdsRef.current)
-      ) return null;
+      ) return { recipe: null, generationEpoch };
 
-      return data?.[0] ?? null;
+      return { recipe: data?.[0] ?? null, generationEpoch };
     } catch (error) {
       console.error(error);
-      return null;
+      return { recipe: null, generationEpoch };
     } finally {
       // keep the spinner running while a newer instant-generation request
       // is still pending; a filter-change invalidation clears it separately
@@ -708,47 +729,90 @@ export function DashboardProvider({children}:{
   }
 
   /**
-   * fetch the meal plan for a given week.
-   *
-   * Wrapped in useCallback so consumers can depend on it in effects without
-   * re-triggering on every provider render (that caused an infinite refetch
-   * loop: fetch -> state update -> new function identity -> effect again).
+   * fetch meal plan entries for the given week
+   * Uses a request ID pattern to discard stale responses from rapid week changes
+   * The callback identity only changes when currentWeekStart changes (see deps below).
+   * This avoids an infinite loop: fetch -> state update -> new function identity -> effect again).
    * The identity intentionally changes only when the selected week changes.
+   * Always force-refreshes to prevent cross-tab stale cache issues.
+   * @param weekStart - ISO date string of the week's Monday
+   * @param isRecovery - Whether this is a recovery read after an uncertain write; if true, suppress error on superseded reads
    */
-  const fetchMealPlan = useCallback(async (weekStart: string) => {
+  const fetchMealPlan = useCallback(async (weekStart: string, isRecovery = false) => {
     const requestId = ++mealPlanRequestIdRef.current;
     // Capture account epoch at start to invalidate if user changes during fetch
     const epochAtStart = accountEpochRef.current;
+    // Track if this is a recovery read with unique request ID
+    if (isRecovery) {
+      pendingMutationRef.current.set(requestId, { weekStart, requestId });
+    }
     
     try {
       setIsLoadingMealPlan(true);
-      setMealPlanError(null);
-      const data = await getMealPlan(weekStart);
+      if (!isRecovery) {
+        // Only clear error for primary reads, not recovery reads
+        setMealPlanError(null);
+      }
+      // Always force refresh on week selection to prevent stale cached empty weeks
+      const data = await getMealPlan(weekStart, true);
       
       // discard stale responses
       if (requestId !== mealPlanRequestIdRef.current) return;
-      if (weekStart !== currentWeekStart) return;
+      // Use ref to check against latest week, not closure value
+      if (weekStart !== currentWeekStartRef.current) return;
       // Check account epoch - discard if user changed during fetch
       if (epochAtStart !== accountEpochRef.current) return;
       
       setMealPlanEntries(data);
+      // Clear error on successful recovery read for this week/account
+      if (isRecovery && epochAtStart === accountEpochRef.current && weekStart === currentWeekStartRef.current) {
+        setMealPlanError(null);
+      }
     } catch (error){
       // discard stale errors
       if (requestId !== mealPlanRequestIdRef.current) return;
-      if (weekStart !== currentWeekStart) return;
+      // Use ref to check against latest week, not closure value
+      if (weekStart !== currentWeekStartRef.current) return;
       // Check account epoch - discard if user changed during fetch
       if (epochAtStart !== accountEpochRef.current) return;
       
       console.error(error);
-      setMealPlanError(error instanceof Error ? error.message : "Failed to load meal plan");
+      // Check if this is a superseded read due to cache generation change (valid mutation invalidated it)
+      const isSupersededByMutation = error instanceof Error && error.message.includes("Meal plan data changed during fetch");
+      
+      // Only set error for primary reads; recovery reads that are superseded should not error
+      if (!isRecovery) {
+        setMealPlanError(error instanceof Error ? error.message : "Failed to load meal plan");
+      } else if (isSupersededByMutation) {
+        // This recovery read was invalidated by a successful mutation - treat as superseded, not a load failure
+        // If this recovery still owns the active week/account, restart the fetch
+        const marker = pendingMutationRef.current.get(requestId);
+        if (marker && marker.weekStart === weekStart && epochAtStart === accountEpochRef.current && weekStart === currentWeekStartRef.current) {
+          // Restart fetch for the active week
+          fetchMealPlan(currentWeekStartRef.current, true);
+        }
+      } else {
+        // Only set error if this recovery request still owns the marker
+        const marker = pendingMutationRef.current.get(requestId);
+        if (marker && marker.weekStart === weekStart) {
+          setMealPlanError(error instanceof Error ? error.message : "Failed to load meal plan");
+        }
+      }
       // Do NOT clear entries - keep the previous week's data or empty state
       // so the user can retry without losing context
     } finally {
       if (requestId === mealPlanRequestIdRef.current) {
         setIsLoadingMealPlan(false);
       }
+      // Clear recovery tracking if this was the recovery read - only if we still own the marker
+      if (isRecovery) {
+        const marker = pendingMutationRef.current.get(requestId);
+        if (marker && marker.weekStart === weekStart) {
+          pendingMutationRef.current.delete(requestId);
+        }
+      }
     }
-  }, [currentWeekStart]);
+  }, []);
 
   /**
    * Watch for auth state changes (user login/logout/switch) and clear meal plan cache/entries
@@ -783,13 +847,21 @@ export function DashboardProvider({children}:{
   /**
    * add a new meal plan entry
    */
-  async function addMealPlanEntry(entry: Omit<MealPlanEntry, 'id' | 'created_at' | 'updated_at'>){
+  async function addMealPlanEntry(entry: Omit<MealPlanEntry, 'id' | 'created_at' | 'updated_at'>, generationEpoch?: number){
     // Capture account epoch before mutation to detect account changes during save
     const epochAtStart = accountEpochRef.current;
+    const weekStart = entry.week_start_date;
+    // If a generation epoch was provided (from generateRecipeNow), verify it matches current epoch
+    // This prevents a recipe generated under account A from being saved under account B
+    if (generationEpoch !== undefined && generationEpoch !== accountEpochRef.current) {
+      throw new Error("Session changed during recipe generation, please try again");
+    }
     try {
       const saved = await upsertMealPlanEntry(entry);
       // Skip applying if account changed during the request
-      if (epochAtStart !== accountEpochRef.current) return;
+      if (epochAtStart !== accountEpochRef.current) {
+        throw new Error("Account changed during save, please try again");
+      }
       setMealPlanEntries(prev => {
         // upsert on unique key (user_id, week_start_date, day_of_week, meal_type)
         const existingIndex = prev.findIndex(e => 
@@ -804,8 +876,17 @@ export function DashboardProvider({children}:{
         }
         return [...prev, saved];
       });
+      // Clear recovery error for this week/account on successful retry
+      if (epochAtStart === accountEpochRef.current && weekStart === currentWeekStartRef.current) {
+        setMealPlanError(null);
+      }
     } catch (error) {
       console.error(error);
+      // Revalidate the affected week after uncertain write (if same account & week active)
+      // Use isRecovery=true to suppress error if superseded by a newer read
+      if (epochAtStart === accountEpochRef.current && weekStart === currentWeekStart) {
+        fetchMealPlan(currentWeekStart, true);
+      }
       throw error;
     }
   }
@@ -814,11 +895,28 @@ export function DashboardProvider({children}:{
    * update an existing meal plan entry (servings/notes)
    */
   async function updateMealPlanEntry(id: string, patch: Partial<Pick<MealPlanEntry, 'servings' | 'notes'>>){
+    // Capture epoch and week before mutation for uncertain-write recovery
+    const epochAtStart = accountEpochRef.current;
+    const entryToUpdate = mealPlanEntries.find(e => e.id === id);
+    const weekStart = entryToUpdate?.week_start_date ?? currentWeekStart;
     try {
       const saved = await updateMealPlanEntryApi(id, patch);
+      // Discard PATCH results from a previous account epoch
+      if (epochAtStart !== accountEpochRef.current) {
+        throw new Error("Account changed during save, please try again");
+      }
       setMealPlanEntries(prev => prev.map(e => e.id === id ? saved : e));
+      // Clear recovery error for this week/account on successful retry
+      if (epochAtStart === accountEpochRef.current && weekStart === currentWeekStartRef.current) {
+        setMealPlanError(null);
+      }
     } catch (error) {
       console.error(error);
+      // Revalidate the affected week after uncertain write (if same account & week active)
+      // Use isRecovery=true to suppress error if superseded by a newer read
+      if (epochAtStart === accountEpochRef.current && weekStart === currentWeekStart) {
+        fetchMealPlan(currentWeekStart, true);
+      }
       throw error;
     }
   }
@@ -827,11 +925,28 @@ export function DashboardProvider({children}:{
    * delete a meal plan entry
    */
   async function deleteMealPlanEntry(id: string){
+    // Capture epoch and week before mutation for uncertain-write recovery
+    const epochAtStart = accountEpochRef.current;
+    const entryToDelete = mealPlanEntries.find(e => e.id === id);
+    const weekStart = entryToDelete?.week_start_date ?? currentWeekStart;
     try {
       await deleteMealPlanEntryApi(id);
+      // Discard DELETE results from a previous account epoch
+      if (epochAtStart !== accountEpochRef.current) {
+        throw new Error("Account changed during delete, please try again");
+      }
       setMealPlanEntries(prev => prev.filter(e => e.id !== id));
+      // Clear recovery error for this week/account on successful retry
+      if (epochAtStart === accountEpochRef.current && weekStart === currentWeekStartRef.current) {
+        setMealPlanError(null);
+      }
     } catch (error) {
       console.error(error);
+      // Revalidate the affected week after uncertain write (if same account & week active)
+      // Use isRecovery=true to suppress error if superseded by a newer read
+      if (epochAtStart === accountEpochRef.current && weekStart === currentWeekStart) {
+        fetchMealPlan(currentWeekStart, true);
+      }
       throw error;
     }
   }
@@ -918,7 +1033,9 @@ export function DashboardProvider({children}:{
       updateMealPlanEntry,
       deleteMealPlanEntry,
       navigateWeek,
-      goToCurrentWeek
+      goToCurrentWeek,
+      // Expose account epoch for components to validate auth hasn't changed during async ops
+      get accountEpoch() { return accountEpochRef.current; }
     }}>
       {children}
     </DashboardContext.Provider>

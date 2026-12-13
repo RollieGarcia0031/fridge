@@ -18,7 +18,9 @@ interface MealPlanEntryDialogProps {
   /** The week start date (YYYY-MM-DD) captured when dialog opened */
   weekStart: string;
   /** Callback when dialog is closed (saved or cancelled) */
-  onClose: () => void;
+  onClose: (requestingInstanceId?: number) => void;
+  /** Unique instance ID to prevent stale completions from closing the wrong dialog */
+  instanceId: number;
 }
 
 const DAY_LABELS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
@@ -29,7 +31,7 @@ const MEAL_TYPE_LABELS: Record<string, string> = {
   snack: "Snack",
 };
 
-export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekStart, onClose }: MealPlanEntryDialogProps) {
+export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekStart, onClose, instanceId }: MealPlanEntryDialogProps) {
   const { 
     generateRecipeNow, 
     addMealPlanEntry, 
@@ -38,6 +40,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
   } = useDashboardContext()!;
 
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const { accountEpoch } = useDashboardContext()!;
   const [savedRecipes, setSavedRecipes] = useState<SavedRecipe[]>([]);
   const [isLoadingRecipes, setIsLoadingRecipes] = useState(false);
   const [recipesError, setRecipesError] = useState<string | null>(null);
@@ -45,6 +48,17 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
   const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(entry?.recipe_id ?? null);
   const [servings, setServings] = useState(entry?.servings ?? 1);
   const [notes, setNotes] = useState(entry?.notes ?? "");
+  // Track epoch at mount to detect account changes while dialog is open
+  const epochAtMountRef = useRef(accountEpoch);
+  // Track generation epoch for cross-account protection
+  const generationEpochRef = useRef<number | undefined>(undefined);
+  // Track current instance ID for stale completion protection
+  const dialogStateRef = useRef<{ instanceId: number }>({ instanceId: 0 });
+
+  // Update instanceId ref when it changes
+  useEffect(() => {
+    dialogStateRef.current = { instanceId };
+  }, [instanceId]);
 
   // Open dialog modally when it mounts
   useEffect(() => {
@@ -71,6 +85,14 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
     }
     loadRecipes();
   }, []);
+
+  // Dismiss dialog if account changes while open (prevents cross-account draft submission)
+  useEffect(() => {
+    if (dialogRef.current?.open && accountEpoch !== epochAtMountRef.current) {
+      dialogRef.current.close();
+      onClose();
+    }
+  }, [accountEpoch, onClose]);
 
   const handleRetryRecipes = () => {
     async function loadRecipes() {
@@ -100,6 +122,9 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
       return;
     }
 
+    // Capture account epoch at start to prevent stale saves after auth change
+    const epochAtStart = accountEpoch;
+
     try {
       setIsSaving(true);
 
@@ -110,6 +135,11 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
       
       // Handle edit without recipe change first - skip recipe lookup entirely
       if (entry && !isChangingRecipe) {
+        // Validate account hasn't changed during the edit
+        if (epochAtStart !== accountEpoch) {
+          toast.error("Session changed, please try again");
+          return;
+        }
         await updateMealPlanEntry(entry.id, { servings: normalizedServings, notes: notes || null });
         toast.success("Meal plan updated");
         onClose();
@@ -121,12 +151,26 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
       
       if (selectedRecipeId === "generate") {
         // Generate new recipe
-        recipe = await generateRecipeNow();
-        if (!recipe) {
+        const generationResult = await generateRecipeNow();
+        const recipeFromGen = generationResult.recipe;
+        const generationEpoch = generationResult.generationEpoch;
+        // Validate account hasn't changed during generation
+        if (epochAtStart !== accountEpoch) {
+          toast.error("Session changed, please try again");
+          return;
+        }
+        // Dialog may have been closed by account change effect - check if still open
+        if (!dialogRef.current?.open) {
+          return;
+        }
+        if (!recipeFromGen) {
           toast.error("Failed to generate recipe");
           return;
         }
+        recipe = recipeFromGen;
         recipeId = null;
+        // Store generation epoch to pass to addMealPlanEntry for cross-account protection
+        generationEpochRef.current = generationEpoch;
       } else if (selectedRecipeId) {
         // Use selected saved recipe
         const found = savedRecipes.find(r => r.id === selectedRecipeId);
@@ -137,13 +181,19 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
         recipe = found;
         recipeId = found.id;
       } else if (entry) {
-        // Editing existing entry without changing recipe - preserve existing recipe_json
+        // "Keep current recipe" or editing without changing recipe - preserve existing recipe_json
         recipeId = entry.recipe_id;
         recipe = entry.recipe_json;
       }
 
       if (!recipe) {
         toast.error("Recipe data missing");
+        return;
+      }
+
+      // Final account epoch check before mutation
+      if (epochAtStart !== accountEpoch) {
+        toast.error("Session changed, please try again");
         return;
       }
 
@@ -160,14 +210,17 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
 
       if (entry) {
         // Recipe changed - upsert
-        await addMealPlanEntry(entryData);
+        await addMealPlanEntry(entryData, generationEpochRef.current);
         toast.success("Meal plan updated");
       } else {
         // New entry
-        await addMealPlanEntry(entryData);
+        await addMealPlanEntry(entryData, generationEpochRef.current);
         toast.success("Meal added to plan");
       }
-      onClose();
+      // Verify this dialog instance still owns the active dialog before closing
+      if (dialogStateRef.current?.instanceId === instanceId) {
+        onClose(instanceId);
+      }
     } catch (error) {
       console.error(error);
       toast.error("Failed to save meal plan entry");
@@ -182,7 +235,10 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
       setIsSaving(true);
       await deleteMealPlanEntry(entry.id);
       toast.success("Meal removed from plan");
-      onClose();
+      // Verify this dialog instance still owns the active dialog before closing
+      if (dialogStateRef.current?.instanceId === instanceId) {
+        onClose(instanceId);
+      }
     } catch (error) {
       console.error(error);
       toast.error("Failed to delete meal plan entry");
@@ -207,7 +263,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
       onCancel={handleCancel}
       aria-labelledby="dialog-title"
     >
-      <div className="fixed inset-0 bg-black/60 z-[-1]" onClick={isSaving ? () => {} : onClose} />
+      <div className="fixed inset-0 bg-black/60 z-[-1]" onClick={isSaving ? () => {} : () => onClose()} />
       <div className="card m-4 sm:m-auto p-6 bg-bg-card shadow-2xl border-white/10 max-h-[90dvh] flex flex-col gap-6 overflow-hidden">
         {/* Header */}
         <div className="flex items-start justify-between">
@@ -221,7 +277,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
             </p>
           </div>
           <button
-            onClick={isSaving ? () => {} : onClose}
+            onClick={isSaving ? () => {} : () => onClose()}
             disabled={isSaving}
             aria-label="Close meal dialog"
             className="p-2 -mr-2 text-text-muted hover:text-red-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
@@ -259,6 +315,33 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
                   <span className="text-xs text-text-muted block">Creates a new dish based on your fridge & filters</span>
                 </div>
               </button>
+
+              {/* Keep Current Recipe Option - for existing meals with any recipe (saved or generated) */}
+              {entry && entry.recipe_json && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedRecipeId(entry.recipe_id ?? null)}
+                  disabled={isSaving}
+                  aria-pressed={selectedRecipeId === (entry.recipe_id ?? null)}
+                  className={`w-full flex items-center gap-3 p-3 rounded-lg transition-colors text-left disabled:opacity-50 disabled:cursor-not-allowed ${
+                    selectedRecipeId === (entry.recipe_id ?? null)
+                      ? "bg-accent/5 border-accent"
+                      : "bg-accent/10 border-accent/30 hover:bg-accent/20"
+                  }`}
+                >
+                  <div className="w-8 h-8 rounded-lg bg-accent/20 flex items-center justify-center text-accent shrink-0">
+                    ↩
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <span className="font-medium text-text">Keep current recipe</span>
+                    <span className="text-xs text-text-muted block">
+                      {entry.recipe_id
+                        ? "Retain the saved recipe for this meal"
+                        : "Retain the generated recipe for this meal"}
+                    </span>
+                  </div>
+                </button>
+              )}
 
               {/* Saved Recipes */}
               {isLoadingRecipes ? (
@@ -363,7 +446,7 @@ export default function MealPlanEntryDialog({ dayOfWeek, mealType, entry, weekSt
             </button>
           )}
           <button
-            onClick={onClose}
+            onClick={() => onClose()}
             disabled={isSaving}
             className="btn btn-ghost flex-1 h-10"
           >

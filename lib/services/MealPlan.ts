@@ -34,13 +34,9 @@ function getGeneration(key: string): number {
 
 function incrementGeneration(key: string): void {
   cacheGeneration.set(key, getGeneration(key) + 1);
-  // Also increment generation for any pending reads of this key
-  const pending = pendingReads.get(key);
-  if (pending) {
-    for (const gen of pending) {
-      cacheGeneration.set(`${key}:pending:${gen}`, getGeneration(`${key}:pending:${gen}`) + 1);
-    }
-  }
+  // Note: We no longer increment :pending: keys since getMealPlan only checks the main generation key.
+  // Pending reads are tracked via pendingReads map with reference counting, and they will be
+  // invalidated when the main generation changes (since they capture generation at registration).
 }
 
 // Register a pending read for a key

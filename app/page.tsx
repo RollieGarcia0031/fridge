@@ -640,7 +640,8 @@ function Home() {
   }
 
   async function handleInstantGenerate() {
-    const recipe = await generateRecipeNow();
+    const result = await generateRecipeNow();
+    const recipe = result.recipe;
     if (!recipe) return;
     // clear persisted instructions from a previously opened saved recipe
     // so the instant generation does not reuse them
