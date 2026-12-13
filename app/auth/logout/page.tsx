@@ -5,6 +5,7 @@ import { getSupabaseClient } from "@/lib/supabase/client"
 import { clearIngredientsCache } from "@/lib/services/Ingredients";
 import { clearPresetsCache } from "@/lib/services/Presets";
 import { clearPreferencesCache } from "@/lib/services/Preferences";
+import { clearMealPlanCache } from "@/lib/services/MealPlan";
 import { useRouter } from "next/navigation";
 import { Puff } from "react-loader-spinner";
 
@@ -18,6 +19,7 @@ export default function Logout(){
       clearIngredientsCache();
       clearPresetsCache();
       clearPreferencesCache();
+      clearMealPlanCache();
       router.push("/auth/login");
     }
 

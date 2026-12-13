@@ -94,9 +94,9 @@ Analysis date: 2026-12-12. Everything below maps to `plan.txt`. Items already im
 - [x] UI settings page or modal for managing preferences.
 
 ### 17. Meal planning calendar
-- [ ] Weekly/monthly view to plan which meals to cook on which days.
-- [ ] API routes to store/retrieve meal plans.
-- [ ] Calendar UI component in dashboard.
+- [x] Weekly/monthly view to plan which meals to cook on which days.
+- [x] API routes to store/retrieve meal plans.
+- [x] Calendar UI component in dashboard.
 
 ### 18. Shopping list generation
 - [ ] Generate a shopping list from meal plan (ingredients not in fridge).
@@ -128,7 +128,7 @@ Analysis date: 2026-12-12. Everything below maps to `plan.txt`. Items already im
 - [x] 14. Quantity support in POST /api/ingredients/user
 - [x] 15. Recipe saving / favorites
 - [x] 16. Dietary restrictions / preferences
-- [ ] 17. Meal planning calendar
+- [x] 17. Meal planning calendar
 - [ ] 18. Shopping list generation
 - [x] 19. Dark/light mode toggle
 
@@ -185,4 +185,4 @@ Analysis date: 2026-12-12. Everything below maps to `plan.txt`. Items already im
 
 ---
 
-**Total: 19 items. 17 done, 2 remaining (#17 Meal planning calendar, #18 Shopping list generation).**
+**Total: 19 items. 18 done, 1 remaining (#18 Shopping list generation).**
